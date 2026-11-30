@@ -96,7 +96,7 @@ function routeChanges() {
   const routes = diff
     .split('\n')
     .filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l))
-    .filter((l) => /\\?\/api[\/(]/.test(l))
+    .filter((l) => /\\?\/api[\\/(]/.test(l))
     .map((l) => l.trim());
   if (!routes.length) return '';
   return ['```', ...routes, '```'].join('\n');
