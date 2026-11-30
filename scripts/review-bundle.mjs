@@ -25,7 +25,7 @@ const opt = (name, fallback = '') => {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
 };
 
-const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+const git = (...args) => execFileSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: ROOT, encoding: 'utf8' });
 const gitSafe = (...args) => {
   try {
     return git(...args);
