@@ -88,12 +88,15 @@ function runTests() {
 }
 
 // —— 接口变化：从 server.js 的 diff 里抽路由行 ——
+// 注意 `/api/` 在源码里常写成正则的 `\/api\/`（转义斜杠），直接用 /\/api\// 会一条都抓不到。
+// v1.3.0 漏掉 `/api/versions/:id/diff` 就是这么来的，所以这里放宽成「反斜杠可有可无」。
 function routeChanges() {
   const diff = gitSafe('diff', prev, head, '--', 'src/server.js');
   if (!diff) return '';
   const routes = diff
     .split('\n')
-    .filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l) && /\/api\//.test(l))
+    .filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l))
+    .filter((l) => /\\?\/api[\/(]/.test(l))
     .map((l) => l.trim());
   if (!routes.length) return '';
   return ['```', ...routes, '```'].join('\n');
