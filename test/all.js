@@ -15,4 +15,8 @@ import './pipeline.test.js';
 import './server.test.js';
 import './compose.test.js';
 import './phrase.test.js';
+import './diff.test.js';
+import './deck-outline.test.js';
+import './pptx.test.js';
+import './deck-api.test.js';
 import './export.test.js';

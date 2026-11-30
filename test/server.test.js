@@ -177,3 +177,80 @@ test('档案接口：正常返回结构，空简历 422', async () => {
     assert.equal(bad.status, 422);
   });
 });
+
+// —— 版本差异对比（T6） ——
+async function saveAnalyzedVersion(base, label) {
+  const analyzed = await (
+    await fetch(`${base}/api/analyze`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jd_text: SAMPLE_JD,
+        resume_text: SAMPLE_RESUME,
+        strictness: 'balanced',
+        save_jd: false,
+      }),
+    })
+  ).json();
+  const composed = await (
+    await fetch(`${base}/api/compose`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        resume_text: SAMPLE_RESUME,
+        jd_json: analyzed.jd_json,
+        rewrite_json: analyzed.rewrite_json,
+        decisions: {},
+      }),
+    })
+  ).json();
+  const saved = await (
+    await fetch(`${base}/api/versions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        label,
+        resume_text: SAMPLE_RESUME,
+        rewritten_text: composed.rewritten_resume,
+        decisions: {},
+        gate: composed.gate_json,
+        ledger: composed.fact_ledger,
+      }),
+    })
+  ).json();
+  return { analyzed, composed, saved };
+}
+
+test('版本对比接口：默认对比原始简历，变动行能指回账目', async () => {
+  await withServer(async (base) => {
+    const { composed, saved } = await saveAnalyzedVersion(base, '对比用 A');
+    const res = await fetch(`${base}/api/versions/${saved.id}/diff?against=raw`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.against, 'raw');
+    assert.equal(data.before.label, '原始简历');
+    assert.ok(data.stats.changed + data.stats.added > 0, '对齐版应当与原简历有差异');
+    assert.equal(data.orphan_changes, 0, '每处变动都要有账');
+    const attributed = data.ops.filter((op) => op.change_id);
+    assert.ok(attributed.length > 0);
+    const ids = new Set(composed.fact_ledger.map((e) => e.change_id));
+    assert.ok(attributed.every((op) => ids.has(op.change_id)), 'change_id 必须来自这版真实账目');
+  });
+});
+
+test('版本对比接口：可以拿另一版当基线；不存在的基线返回 404', async () => {
+  await withServer(async (base) => {
+    const a = await saveAnalyzedVersion(base, '对比用 B1');
+    const b = await saveAnalyzedVersion(base, '对比用 B2');
+    const res = await fetch(`${base}/api/versions/${b.saved.id}/diff?against=${a.saved.id}`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.before.label, '对比用 B1');
+    assert.equal(data.after.label, '对比用 B2');
+    assert.equal(data.stats.changed + data.stats.added + data.stats.removed, 0, '同样的决定应产出同样的稿');
+
+    const missing = await fetch(`${base}/api/versions/${b.saved.id}/diff?against=999999`);
+    assert.equal(missing.status, 404);
+  });
+});

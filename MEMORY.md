@@ -2,30 +2,41 @@
 
 ## 项目：简历 × JD 对齐 Agent（D:\JDpreview）
 
-**当前状态（2026-12-01）**：v1.2.0。v1.1 的「逐条采纳 + 版本库 + DOCX/PDF」之上加了「句式整理」（只删不增、默认不采纳），110 用例全绿，Edge 真浏览器走查通过。
+**当前状态（2026-12-01）**：v1.3.0。v1.2 的「句式整理」之上加了三件事：**T6 版本差异对比**（行级 diff + 账目归因）、**PPT 工作流首期**（材料 → 大纲 → 页面 → 质检 → PPTX）、**PDF 首期**（导入取文字 + 两种打印页）。146 用例全绿，Edge 真浏览器走查通过，python-pptx 复读导出文件通过。
 
-- 启动：`node src/server.js` → http://127.0.0.1:3080（`PORT` 可改）
+- 启动：`node src/server.js` → 简历 http://127.0.0.1:3080 · PPT http://127.0.0.1:3080/deck.html（`PORT` 可改）
 - 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）
+- 人工验收辅助：`python scripts/verify-pptx.py <文件>`（第三方库复读，不等于真机打开）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
-- 产品边界：改写只做「重排 + 白名单术语对齐 + 只删不增的句式整理」，不自由重写；事实一致率一票否决；**用户手改同样过闸门**
-- 下一步：T6 版本差异对比 → T7 DOCX 模板层 → T8 富结构导入 → T9 同义匹配 → P2（求职信/PPTX）
-- 路线文档：`docs/PLAN-求职材料工作台.md`（差距表 10 行 + P0 T1–T4 ✅ + P1 T5 ✅ / T6–T9 + P2，每项带验收标准）。下一轮从 T6 起。
+- 产品边界：简历侧只做「重排 + 白名单术语对齐 + 只删不增的句式整理」，不自由重写；事实一致率一票否决；**用户手改同样过闸门**。PPT 侧**大纲只从用户材料抽取，没有材料就不生成**。
+- 下一步：D7 一键清空本机数据 → T7 DOCX 模板层 → T8 富结构导入 → T9 同义匹配 → T14 PPTX 导入（需真机验收才改口径）
+- 路线文档：`docs/PLAN-求职材料工作台.md`；范围与阶段：`docs/SCOPE-产品工作区.md`
 
-## v1.2 结构（改代码前先看这几处）
+## v1.3 结构（改代码前先看这几处）
 
 | 文件 | 职责 |
 |---|---|
-| `src/engine/rewrite.js` | 输出 `layout`（块/行，带稳定 id `L<原行号>`）+ `suggestions`（term/order 两类）+ `fact_ledger` |
-| `src/engine/phrase.js` | v1.2 句式整理：`tidyLine()` 只删不增 + `isDeletionOnly()` 自动校验；规则全部带上下文锚点 |
-| `src/engine/compose.js` | `composeFromLayout` / `rebuildLedger` / `applyDecisions`：按 decisions 重拼，拒绝=回原文，手改=记 manual 账，句式采纳=一行一条 phrase 账 |
-| `src/store.js` | `jds` 表 + `resume_versions` 表（存 resume_text/rewritten_text/decisions/gate/ledger） |
-| `src/export/zip.js` + `docx.js` | 自写 zip（deflate + 中央目录）+ 最小 OOXML（document/styles/rels/core） |
-| `public/print.html` | A4 打印版式，`@page` + `break-inside: avoid`，浏览器另存 PDF |
-| `public/app.js` | decisions 状态机（term/order/overrides）、`recompose` 调 `/api/compose`、版本库面板 |
+| `src/engine/diff.js` | 版本差异：行级 LCS + `pairChanges`（配对成「变动」）+ `pairMoves`（排序表现为移动）+ `attributeChanges`/`attributeRemovals`（账目归因）。只读，不产文本 |
+| `src/deck/outline.js` | 材料 → 大纲（`outlineFromMaterial`）、结构校验（`normalizeDeck`）、扁平化（`flattenPages`）、质检（`qualityCheck`） |
+| `src/export/pptx.js` | 最小 OOXML：presentation + slideMaster + slideLayout + theme 四件套 + 每页 slide；两套模板、两种画幅 |
+| `src/store.js` | `jds` / `resume_versions` / `decks` 三张表，后两张互不相干 |
+| `public/deck.html` + `deck.js` | PPT 大纲编辑、页面预览、质检、保存、导出、打印 |
+| `public/print.html` | `?doc=resume`（A4 纵向）/ `?doc=deck`（A4 横向讲义） |
+| `scripts/verify-pptx.py` | 用 python-pptx / python-docx 独立复读导出文件 |
 
-接口：`POST /api/compose`、`POST /api/export/docx`、`GET|POST /api/versions`、`GET /api/versions/:id`、`GET /api/versions/:id/docx`、`DELETE /api/versions/:id`、`DELETE /api/jds/:id`。
+接口：`POST /api/compose`、`POST /api/export/docx`、`GET|POST /api/versions`、`GET /api/versions/:id(/docx|/diff)`、`DELETE /api/versions/:id`、`DELETE /api/jds/:id`、`POST /api/decks/outline`、`POST /api/decks/check`、`POST /api/decks/pptx`、`GET|POST /api/decks`、`GET|PUT|DELETE /api/decks/:id`、`GET /api/decks/:id/pptx`。
 
 decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phrase` **缺省=不采纳**（删字比换词重，要逐条点）；非空 `overrides` 最高优先。优先级链：手改 > 句式采纳 > 术语/排序 > 默认。
+
+## 简历引擎（v1.2 及以前，v1.3 未改动，仍然有效）
+
+| 文件 | 职责 |
+|---|---|
+| `src/engine/rewrite.js` | 输出 `layout`（块/行，带稳定 id `L<原行号>`）+ `suggestions`（term/order/phrase 三类）+ `fact_ledger` |
+| `src/engine/phrase.js` | v1.2 句式整理：`tidyLine()` 只删不增 + `isDeletionOnly()` 自动校验；规则全部带上下文锚点 |
+| `src/engine/compose.js` | `composeFromLayout` / `rebuildLedger` / `applyDecisions`：按 decisions 重拼，拒绝=回原文，手改=记 manual 账，句式采纳=一行一条 phrase 账 |
+| `src/export/zip.js` + `docx.js` | 自写 zip（deflate + 中央目录）+ 最小 OOXML（document/styles/rels/core） |
+| `public/app.js` | decisions 状态机（term/order/phrase/overrides）、`recompose` 调 `/api/compose`、版本库面板、对比面板 |
 
 ## 坑（别再踩）
 
@@ -41,6 +52,12 @@ decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phra
 10. **一行只记一条账**：句式整理生效后，术语项不能再单列 —— 它的 `after` 在最终稿里找不到，闸门 V1（`gate.js:38` 要求 `rewritten.includes(after)`）会误判「无依据」并 BLOCK。合并规则写在 `rebuildLedger` 里，`supersedes` 记被吞并的术语 id。
 11. **`phrase` 的默认语义与 term 相反**：term/order 缺省=采纳，phrase 缺省=不采纳。写 UI 或服务端新分支时别照抄 term 的判断，否则默认稿会变（v1.1 的「逐字节一致」用例会立刻挂）。
 12. **规则顺序有依赖**：句式规则必须先删「主要」再删「我」—— 否则「我主要负责」因 lookahead 看不到「负责」而漏删。改 `phrase.js` 的 RULES 顺序要跑 `tmp/smoke-phrase.mjs`。
+13. **PPTX 四件套缺一不可**：presentation + slideMaster + slideLayout + theme。少任何一件，PowerPoint/WPS 都会报「发现内容有问题」；每个 slide 还必须有 `ppt/slides/_rels/slideN.xml.rels` 指向 layout。另外 `[Content_Types].xml` 必须声明**每一个** part（有测试逐条查这个）。
+14. **`1.` / `2.` 编号行是枚举项，不是分节标题**：早先按「编号 = 标题」判，结果「1. 落地页跳出率高 / 2. 客服响应慢」被拆成两个空节，内容全被 `if (!sec.items.length) continue` 丢掉（真实踩过，`deck-outline.test.js` 有回归）。现在阿拉伯数字编号一律当内容；中文序号「一、」仍当标题。
+15. **diff 必须归一化标记前缀**：原文区块标题是「项目经历」，导出稿是「## 项目经历」，不剥 `## ` / `- ` 的话每个标题都会变成一处「变动」且对不上任何账目（假 orphan）。`bareLine()` 干这个。
+16. **排序在文本 diff 里表现为「删一处 + 加一处」**：内容一样的行被搬动位置，LCS 只能表达成一删一加。`pairMoves()` 把文本相同的一删一加认成 move，否则会报「找不到账目的新增」（这不是 bug，是 diff 的表达能力问题，要在归因层补）。orphan 只在 add/change 里统计，move 不算。
+17. **结构变了要重跑质检**：加删页/加节之后 `renderAll()` 必须 `scheduleCheck()`，否则面板还显示上一版的 PASS（真实踩过）。同理，质检要「只报不改」——`normalizeDeck` 不许压句，手写的长句只在质检里提示，不能被系统悄悄截断。
+18. **改 UTF-8 源码别用 PowerShell 管道**：`Get-Content -Raw | -replace | Set-Content` 会按本机 ANSI 写回，中文直接变乱码且 `read` 工具报 `invalid UTF-8`（v1.3 期间真踩过一次，重写文件才恢复）。改源码只用 `edit` / `write` 工具。
 
 ## 发版纪律（用户 2026-12-01 定）
 
@@ -63,3 +80,7 @@ npm run review -- --since <上版 tag/commit>
 - 2026-11-30：版本存 decisions 而不是只存文本——回滚靠重拼，结果可复现。
 - 2026-12-01：审查提出「手改回原文 + 采纳术语」账目不一致，确认是后端边界，不是 UI 必现。定性为 bug 而非取舍：账目是闸门的输入，账目说谎等于闸门审的东西本身是假的。
 - 2026-12-01：reject 与 override 同时提交时选「手改优先」，不选「reject 优先」。理由：reject 是否掉 AI 建议，override 是用户自己敲的字；按 reject 走会静默丢掉人写的文本。该优先级写进服务端与 README，不再依赖前端清状态。
+- 2026-12-01：**PPT 首期不做 PPTX 导入**。理由：任意 PPTX 保真编辑要版式解析 + 形状树重建，短期做不到；先承诺「只从材料生成新演示」，口径干净。将来若做，只承诺「文字可读、可改、结构大致保留」。
+- 2026-12-01：PPT 大纲宁可报错也不生成。`outlineFromMaterial` 空材料直接 422，理由和简历闸门同源——宁可少做，不许编。截断只发生在自动抽取那一步，手写的句子原样保留（只提示太长）。
+- 2026-12-01：PDF 导出继续走浏览器打印，不引服务端排版引擎。取舍写在 `docs/SCOPE-产品工作区.md` 第六节：分页/字形的不确定性摆到界面上说清，而不是假装「点一下就和预览一样」。
+- 2026-12-01：PPT 与简历的数据表彻底分开（`decks` / `resume_versions`），跨流只通过导航层。理由：两条流的事实约束不同（一个是闸门 V1–V5，一个是「只从材料抽取」），共用存储会让约束互相污染。

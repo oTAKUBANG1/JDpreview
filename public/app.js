@@ -8,6 +8,8 @@ let current = null;
 let decisions = { term: {}, order: {}, phrase: {}, overrides: {} };
 let viewing = null; // 正在查看的已保存版本（只读）
 let composeTimer = null;
+let versionCache = []; // 版本列表缓存：对比面板的下拉要用
+let diffState = null; // 当前对比：{ id, against }
 
 const esc = (s) =>
   String(s ?? '')
@@ -800,6 +802,7 @@ async function loadVersions() {
     const panel = $('#versions-panel');
     panel.hidden = false;
     $('#versionsNote').textContent = `共 ${data.total} 个版本 · 存在本机 data/jdpool.sqlite`;
+    versionCache = data.items || [];
     $('#versionList').innerHTML =
       (data.items || [])
         .map(
@@ -810,6 +813,7 @@ async function loadVersions() {
         </div>
         <div class="ver-actions">
           <button class="ghost small" data-view-version="${v.id}">查看</button>
+          <button class="ghost small" data-diff-version="${v.id}">对比</button>
           <button class="ghost small" data-export-version="${v.id}">导出 DOCX</button>
           <button class="ghost small" data-print-version="${v.id}">打印 / PDF</button>
           <button class="ghost small danger" data-del-version="${v.id}">删除</button>
@@ -866,6 +870,111 @@ async function printVersion(id) {
   }
 }
 
+// —— 版本差异对比（只读，不产生新文本） ——
+async function diffVersion(id, against = 'raw') {
+  try {
+    const res = await fetch(`/api/versions/${id}/diff?against=${encodeURIComponent(against)}`);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '对比失败');
+    diffState = { id, against: String(against) };
+    renderDiff(data);
+  } catch (err) {
+    showError(err.message || '对比失败');
+  }
+}
+
+function ledgerTypeName(type) {
+  return type === 'term'
+    ? '术语'
+    : type === 'order'
+      ? '排序'
+      : type === 'phrase'
+        ? '句式'
+        : type === 'manual'
+          ? '手改'
+          : '改动';
+}
+
+function renderDiff(d) {
+  const panel = $('#diff-panel');
+  panel.hidden = false;
+  const others = versionCache.filter((v) => v.id !== d.id);
+  const options = [
+    `<option value="raw"${d.against === 'raw' ? ' selected' : ''}>原始简历</option>`,
+    ...others.map(
+      (v) =>
+        `<option value="${v.id}"${String(d.against) === String(v.id) ? ' selected' : ''}>${esc(v.label)}</option>`,
+    ),
+  ].join('');
+
+  const rows =
+    d.ops
+      .map((op) => {
+        const before = op.op === 'add' ? '' : esc(op.before ?? op.text);
+        const after = op.op === 'del' ? '' : esc(op.after ?? op.text);
+        const chip = op.change_id
+          ? `<button class="chip ${esc(op.change_type || 'term')}" data-goto="${esc(op.change_id)}" title="跳到下方这条账">${esc(op.change_id)}</button>`
+          : '';
+        return `<tr class="diff-row ${op.op}">
+          <td class="diff-no">${op.before_line ?? ''}</td>
+          <td class="diff-side">${before}</td>
+          <td class="diff-no">${op.after_line ?? ''}</td>
+          <td class="diff-side">${after}</td>
+          <td class="diff-acc">${chip}</td>
+        </tr>`;
+      })
+      .join('') || '<tr><td colspan="5" class="empty">两版内容完全一致。</td></tr>';
+
+  const ledgerRows =
+    (d.ledger || [])
+      .map(
+        (e) => `<tr id="diffchg-${esc(e.change_id)}">
+          <td class="mono">${esc(e.change_id)}</td>
+          <td><span class="chip ${esc(e.change_type || 'explicit')}">${esc(ledgerTypeName(e.change_type))}</span></td>
+          <td>${
+            e.change_type === 'order'
+              ? `<span class="hint">${esc(e.reason)}</span>`
+              : `${esc(e.before)}<br><span class="hint">↓</span><br>${esc(e.after)}`
+          }</td>
+        </tr>`,
+      )
+      .join('') || '<tr><td colspan="3" class="empty">这一版没有文字层面的改动。</td></tr>';
+
+  const warn = d.orphan_changes
+    ? `<p class="diff-warn">有 ${d.orphan_changes} 处变动找不到对应账目 —— 账目和稿子可能不一致，请人工核对这两行。</p>`
+    : '';
+
+  $('#diffBody').innerHTML = `
+    <div class="diff-head">
+      <span class="diff-pair"><b>${esc(d.before.label)}</b> → <b>${esc(d.after.label)}</b></span>
+      <span class="hint">变动 ${d.stats.changed} · 新增 ${d.stats.added} · 删除 ${d.stats.removed} · 未变 ${d.stats.same}</span>
+      <span class="diff-against">对比对象
+        <select id="diffAgainst" data-diff-id="${d.id}">${options}</select>
+      </span>
+    </div>
+    ${warn}
+    <table class="diff-table">
+      <thead><tr><th>原文行</th><th>${esc(d.before.label)}</th><th>新版行</th><th>${esc(d.after.label)}</th><th>来源账</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <h3 class="diff-sub">本版账目</h3>
+    <table class="diff-ledger">
+      <thead><tr><th>编号</th><th>类型</th><th>原文 → 改写</th></tr></thead>
+      <tbody>${ledgerRows}</tbody>
+    </table>`;
+  panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+// 点账目编号 → 滚到对比面板下方的账目行并闪一下
+function gotoChange(changeId) {
+  const row = document.getElementById(`diffchg-${changeId}`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('flash');
+  void row.offsetWidth; // 强制重排，让动画能重复触发
+  row.classList.add('flash');
+}
+
 // —— 导出 / 打印 ——
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -898,11 +1007,11 @@ async function exportDocx() {
 
 function openPrint({ title, text }) {
   try {
-    sessionStorage.setItem('jdpreview:print', JSON.stringify({ title, text }));
+    sessionStorage.setItem('jdpreview:print', JSON.stringify({ doc: 'resume', title, text }));
   } catch {
     // 隐私模式下 sessionStorage 可能不可写，退回到网址参数
   }
-  const win = window.open('/print.html', '_blank');
+  const win = window.open('/print.html?doc=resume', '_blank');
   if (!win) showError('浏览器拦截了打印窗口，请允许弹窗后重试。');
 }
 
@@ -1054,6 +1163,15 @@ document.addEventListener('click', (e) => {
   if (pr) return printVersion(Number(pr.dataset.printVersion));
   const del = e.target.closest('[data-del-version]');
   if (del) return deleteVersion(Number(del.dataset.delVersion));
+  const df = e.target.closest('[data-diff-version]');
+  if (df) return diffVersion(Number(df.dataset.diffVersion));
+  const jump = e.target.closest('[data-goto]');
+  if (jump) return gotoChange(jump.dataset.goto);
+});
+
+document.addEventListener('change', (e) => {
+  if (!e.target.matches('#diffAgainst')) return;
+  diffVersion(Number(e.target.dataset.diffId), e.target.value);
 });
 
 document.addEventListener('input', (e) => {

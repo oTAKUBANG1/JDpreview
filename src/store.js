@@ -69,6 +69,21 @@ export function openStore(path = DEFAULT_PATH) {
     );
     CREATE INDEX IF NOT EXISTS idx_versions_created ON resume_versions(created_at);
   `);
+  // PPT 演示（v1.3）：和简历表完全分开，两边互不读对方的数据。
+  // outline_json 存整份大纲（节 → 页 → 要点），material_text 存原始材料，方便「来源可追溯」。
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS decks (
+      id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      template TEXT NOT NULL DEFAULT 'plain',
+      aspect TEXT NOT NULL DEFAULT '16:9',
+      outline_json TEXT NOT NULL,
+      material_text TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_decks_updated ON decks(updated_at);
+  `);
 
   const stmt = {
     find: db.prepare('SELECT id FROM jds WHERE fingerprint = ?'),
@@ -95,6 +110,19 @@ export function openStore(path = DEFAULT_PATH) {
     vGet: db.prepare('SELECT * FROM resume_versions WHERE id = ?'),
     vDel: db.prepare('DELETE FROM resume_versions WHERE id = ?'),
     vCount: db.prepare('SELECT COUNT(*) AS c FROM resume_versions'),
+    dInsert: db.prepare(
+      `INSERT INTO decks (title, template, aspect, outline_json, material_text, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ),
+    dUpdate: db.prepare(
+      'UPDATE decks SET title = ?, template = ?, aspect = ?, outline_json = ?, material_text = ?, updated_at = ? WHERE id = ?',
+    ),
+    dList: db.prepare(
+      'SELECT id, title, template, aspect, updated_at, created_at, length(material_text) AS material_chars FROM decks ORDER BY updated_at DESC LIMIT ?',
+    ),
+    dGet: db.prepare('SELECT * FROM decks WHERE id = ?'),
+    dDel: db.prepare('DELETE FROM decks WHERE id = ?'),
+    dCount: db.prepare('SELECT COUNT(*) AS c FROM decks'),
   };
 
   return {
@@ -198,6 +226,73 @@ export function openStore(path = DEFAULT_PATH) {
 
     countVersions() {
       return Number(stmt.vCount.get().c);
+    },
+
+    // —— PPT 演示（v1.3） ——
+    // 存的是大纲 JSON 本身，不是渲染结果：改一页 = 改 JSON 的一个字段，不用重排全篇。
+    saveDeck({ outline = {}, materialText = '', now = new Date() } = {}) {
+      const iso = now.toISOString();
+      const payload = JSON.stringify(outline);
+      stmt.dInsert.run(
+        String(outline.title ?? '').slice(0, 120),
+        String(outline.template ?? 'plain'),
+        String(outline.aspect ?? '16:9'),
+        payload,
+        String(materialText ?? ''),
+        iso,
+        iso,
+      );
+      const id = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+      return { id, title: outline.title ?? '', created_at: iso };
+    },
+
+    updateDeck(id, { outline = {}, materialText = '', now = new Date() } = {}) {
+      const iso = now.toISOString();
+      const changes = Number(
+        stmt.dUpdate.run(
+          String(outline.title ?? '').slice(0, 120),
+          String(outline.template ?? 'plain'),
+          String(outline.aspect ?? '16:9'),
+          JSON.stringify(outline),
+          String(materialText ?? ''),
+          iso,
+          Number(id),
+        ).changes ?? 0,
+      );
+      return changes > 0;
+    },
+
+    listDecks({ limit = 50 } = {}) {
+      return stmt.dList.all(Math.max(1, Math.min(200, Number(limit) || 50)));
+    },
+
+    getDeck(id) {
+      const row = stmt.dGet.get(Number(id));
+      if (!row) return null;
+      let outline = null;
+      try {
+        outline = JSON.parse(row.outline_json);
+      } catch {
+        outline = null;
+      }
+      return {
+        id: row.id,
+        title: row.title,
+        template: row.template,
+        aspect: row.aspect,
+        outline,
+        material_text: row.material_text,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      };
+    },
+
+    deleteDeck(id) {
+      return Number(stmt.dDel.run(Number(id)).changes ?? 0) > 0;
+    },
+
+    countDecks() {
+      return Number(stmt.dCount.get().c);
     },
 
     close() {

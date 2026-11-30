@@ -6,13 +6,13 @@
 
 | | |
 |---|---|
-| 产品 | 简历 × JD 对齐 Agent（离线规则版 MVP） |
+| 产品 | 求职材料工作台（简历 × JD 对齐 + PPT 制作，离线规则版） |
 | 形态 | 本地 Web：Node 零依赖 HTTP + 原生前端 |
 | 路径 | `D:\JDpreview` |
-| 版本 | v1.2.0（2026-12-01，加句子级整理） |
-| 运行 | `node src/server.js` → http://127.0.0.1:3080 |
-| 测试 | `node test/all.js`（110 用例） |
-| 依赖 | 无第三方依赖；Node ≥ 20 |
+| 版本 | v1.3.0（2026-12-01，加版本差异对比 + PPT 工作流 + PDF 首期） |
+| 运行 | `node src/server.js` → 简历 `http://127.0.0.1:3080` / PPT `http://127.0.0.1:3080/deck.html` |
+| 测试 | `node test/all.js`（146 用例） |
+| 依赖 | 无运行时第三方依赖；Node ≥ 20 |
 
 ## 数据流
 
@@ -24,9 +24,27 @@ resume_text ──► parseResume/collectEvidence ──► 证据
 pipeline: PASS | REVISE(≤max_round) | BLOCK(回退1次) ──► 交付 JSON ──► 前端渲染
 (rewrite_json, decisions) ──► compose.applyDecisions ──► 新稿 + 新 Ledger ──► gate ──► 前端实时刷新
     decisions = { term, order, phrase, overrides }；phrase 缺省=不采纳，term/order 缺省=采纳
-新稿 ──► export/docx ──► .docx       新稿 ──► print.html ──► PDF
+新稿 ──► export/docx ──► .docx       新稿 ──► print.html?doc=resume ──► PDF
 新稿 + decisions + gate ──► resume_versions ──► 查看 / 导出 / 删除
+两个版本 ──► engine/diff.buildDiff ──► 行级差异 + 账目归因 ──► 对比面板（只读）
+
+材料文本 ──► deck/outline.outlineFromMaterial ──► 大纲 JSON（节→页→要点）
+大纲 ──► deck/outline.qualityCheck ──► 质检报告（只报告不改写）
+大纲 ──► export/pptx.buildPptx ──► .pptx     大纲 ──► print.html?doc=deck ──► A4 横向讲义 PDF
+大纲 ──► decks 表 ──► 列表 / 打开 / 改 / 导出 / 删除
 ```
+
+## 两条工作流的边界（v1.3）
+
+| | 简历 | PPT |
+|---|---|---|
+| 引擎 | `src/engine/*` | `src/deck/outline.js` |
+| 导出 | `src/export/docx.js` | `src/export/pptx.js` |
+| 数据表 | `resume_versions` | `decks` |
+| 事实约束 | 闸门 V1–V5 是唯一仲裁者，手改也要过 | 大纲只从材料抽取，没有材料就不生成 |
+| 共享 | 只用 `src/export/zip.js`、`public/print.html`、工作台导航 | 同左 |
+
+「不共享」是刻意的：PPT 不读 `resume_versions`，简历也不读 `decks`，跨流只通过导航层。
 
 ## 里程碑
 

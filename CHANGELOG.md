@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.3.0] - 2026-12-01 · 版本差异对比 + PPT 工作流 + PDF 首期
+
+三件事一起落：简历侧补最后一块闭环（改了什么能一眼看到），PPT 从零到能导出可编辑 PPTX，PDF 的导入/导出在两条工作流上都打通。
+
+PPT 这条线的边界先说死：**大纲里的每个字都来自用户给的材料**，系统只做分节、压句、分页；`outlineFromMaterial` 没有材料就直接报错，不拿「AI 脑补」凑页数。
+
+### Added
+- **版本差异对比（T6）**：`src/engine/diff.js`。行级 LCS + 变更配对 + 账目归因，`GET /api/versions/:id/diff?against=raw|<id>`。纯只读：不产文本、不改决定、不碰闸门。UI 在版本行加「对比」，面板左原文右新版、逐行高亮，每处变动带 `C01/P01/M01` 编号，点了滚到下方账目行。
+- **归因失败要暴露**：`buildDiff` 返回 `orphan_changes`，面板显式警告「有 N 处变动找不到对应账目」。账目与稿子不一致这件事必须被看见，不能被静默吞掉。
+- **移动识别**：排序改动不改变任何一行文字，纯文本 diff 会表现成「删一处、加一处」。`pairMoves` 把文本相同的一删一加认成 move，不算 orphan。
+- **PPT 大纲**：`src/deck/outline.js`。`#`/`##`、中文序号、以及「短行 + 后面跟列表项」三种分节依据；每页最多 6 条、每条最多 60 字（按标点截断，结果是原文前缀）；节/页/总页数都有上限，超了给提示不静默丢。
+- **PPT 质检**：`qualityCheck()` 只报告不改写——空标题、要点超量、要点过长、重复要点、节太长、总页数超限。
+- **PPTX 导出**：`src/export/pptx.js`，手写最小 OOXML（presentation + slideMaster + slideLayout + theme 四件套齐全，少一件 Office 就打不开），复用 `export/zip.js`。两套模板（plain / accent）、两种画幅（16:9 / 4:3，用 Office 自己的 EMU 尺寸）。
+- **PPT 在线编辑**：`public/deck.html` + `public/deck.js`。改标题/要点即时同步预览、加删页、调序、加节、换模板换画幅，质检 400ms 防抖重跑。演示存 `decks` 表（和 `resume_versions` 分开，两边互不读对方数据）。
+- **工作台导航**：两个页面互相能进出（简历工作流 / PPT 工作流）。
+- **PDF 首期**：`print.html` 泛化成 `?doc=resume` / `?doc=deck`；PPT 走 A4 横向讲义（一页一张）。材料可以从 PDF 导入（复用 `importers.js` 的 pdf.js 文本层提取），全程本机。
+- **`scripts/verify-pptx.py`**：用 python-pptx / python-docx 独立复读导出文件，给人工验收用。
+
+### Changed
+- `/api/health` 版本号 → 1.3.0。
+- `normalizeDeck()` **不再压句**：手写的句子原样保留，超长只在质检里提示。截断只发生在自动抽取那一步。
+- `public/app.js` 的 `openPrint` 写入 `{doc:'resume'}`，打印页据此分派。
+
+### Tests
+- 新增 34 条（146 全绿）：差异对比 8、PPT 大纲 12、PPTX 结构 8、PPT 接口 6。
+- B 类（真浏览器）：Edge + puppeteer 跑通对比面板（含点编号定位）、PPT 全链路（生成/改标题/加删页/质检/保存/导出/打印页），JS 报错 0。
+- C 类（第三方库复读）：python-pptx 1.0.2 解析导出文件通过 —— 4 页、16:9、1 master、1 layout、文字与屏幕一致。
+
+### Known limitations
+- PPTX 是「重新排版导出」，不是对已有 PPTX 的保真解析；**不承诺**打开第三方 PPTX 无损编辑。首期不做 PPTX 导入。
+- PDF 导出走浏览器打印：分页与字形由浏览器决定，没有服务端排版引擎（那需要第三方库，和零依赖约束冲突）。
+- PDF 导入只取文字层，扫描件要另走截图 OCR；版式、表格、双栏全丢。
+- 打印页的 deck 是 A4 横向讲义，不是 16:9 幻灯片原尺寸。
+
 ## [1.2.0] - 2026-12-01 · 句子级整理（只删不增）
 
 上一版的「改写」只有术语对齐和排序，用户反馈「基本只是换了词、调了顺序」。这版加第三类动作：把一条要点里的空话删掉。

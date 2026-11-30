@@ -3,10 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>打印简历</title>
+    <title>打印</title>
     <style>
-      /* 打印版式：A4 + 条目不跨页 + 标题不孤行。屏幕预览与纸面用同一份样式，避免「预览一套、导出另一套」。 */
-      @page { size: A4; margin: 18mm 16mm; }
+      /* 打印版式：屏幕预览与纸面用同一份样式，避免「预览一套、导出另一套」。
+         简历走 A4 纵向；PPT 走 A4 横向（一页一张），这是浏览器打印的物理上限，
+         不是 16:9 幻灯片原尺寸——真要 16:9 请用导出的 PPTX。 */
+      @page { size: auto; margin: 18mm 16mm; }
+      @page resume { size: A4 portrait; margin: 18mm 16mm; }
+      @page deck { size: A4 landscape; margin: 10mm; }
       * { box-sizing: border-box; }
       body {
         margin: 0; padding: 24px; background: #fff; color: #111;
@@ -23,7 +27,7 @@
       .name { font-size: 18pt; font-weight: 700; margin: 0 0 2px; }
       .bullet { padding-left: 13px; text-indent: -13px; margin: 0 0 3px; break-inside: avoid; page-break-inside: avoid; }
       .gap { height: 6px; }
-      .toolbar { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; }
+      .toolbar { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; z-index: 10; }
       .toolbar button {
         font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 6px;
         border: 1px solid #ccc; background: #fff; cursor: pointer;
@@ -31,9 +35,25 @@
       .toolbar button.primary { border-color: #0f766e; color: #0f766e; }
       .hint { position: fixed; left: 14px; top: 16px; color: #888; font-size: 12px; }
       .empty { color: #888; }
+
+      /* —— PPT 讲义 —— */
+      body.deck { page: deck; padding: 0; }
+      body.deck .sheet { max-width: none; }
+      .slide {
+        width: 100%; min-height: 178mm; padding: 14mm 16mm;
+        border-bottom: 1px dashed #ddd; display: flex; flex-direction: column;
+        break-after: page; page-break-after: always;
+      }
+      .slide:last-child { break-after: auto; page-break-after: auto; border-bottom: none; }
+      .slide h1 { font-size: 22pt; margin: 0 0 6mm; padding-bottom: 3mm; border-bottom: 2px solid #0f766e; color: #0f766e; }
+      .slide ul { margin: 0; padding-left: 6mm; font-size: 13pt; line-height: 1.9; }
+      .slide li { margin-bottom: 2mm; }
+      .slide-no { margin-top: auto; text-align: right; color: #aaa; font-size: 10pt; }
+
       @media print {
         .toolbar, .hint { display: none; }
         body { padding: 0; }
+        body.deck { padding: 0; }
       }
     </style>
   </head>
@@ -42,7 +62,7 @@
       <button class="primary" onclick="window.print()">打印 / 存为 PDF</button>
       <button onclick="window.close()">关闭</button>
     </div>
-    <div class="hint">在打印对话框里选「另存为 PDF」即可导出</div>
+    <div class="hint" id="hint">正在载入…</div>
     <div class="sheet" id="sheet"><p class="empty">正在载入…</p></div>
 
     <script>
@@ -53,7 +73,11 @@
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;');
 
-      function render(text) {
+      const sheet = document.getElementById('sheet');
+      const hint = document.getElementById('hint');
+
+      function renderResume(text) {
+        document.body.classList.remove('deck');
         const lines = String(text ?? '').split('\n');
         let headerSeen = false;
         const html = lines
@@ -72,34 +96,75 @@
             return `<p>${esc(line)}</p>`;
           })
           .join('');
-        document.getElementById('sheet').innerHTML = html || '<p class="empty">没有内容</p>';
+        sheet.innerHTML = html || '<p class="empty">没有内容</p>';
+      }
+
+      function renderDeck(deck) {
+        document.body.classList.add('deck');
+        hint.textContent = 'A4 横向讲义：一页一张，和 PPTX 的内容一致，但不是 16:9 原尺寸';
+        const pages = [];
+        for (const sec of deck.sections ?? []) for (const page of sec.pages ?? []) pages.push(page);
+        sheet.innerHTML =
+          pages
+            .map(
+              (page, i) => `<section class="slide">
+            <h1>${esc(page.title) || '（无标题）'}</h1>
+            <ul>${(page.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+            <div class="slide-no">${i + 1} / ${pages.length}</div>
+          </section>`,
+            )
+            .join('') || '<p class="empty">这份演示没有页面</p>';
+      }
+
+      function startPrint() {
+        // 等字体就绪再拉起打印对话框，避免打印预览里字体闪一下
+        const go = () => setTimeout(() => window.print(), 200);
+        if (document.fonts?.ready) document.fonts.ready.then(go);
+        else go();
       }
 
       async function load() {
+        const params = new URLSearchParams(location.search);
+        const doc = params.get('doc') || 'resume';
         let payload = null;
         try {
           payload = JSON.parse(sessionStorage.getItem('jdpreview:print') || 'null');
         } catch {
           payload = null;
         }
-        if (!payload) {
-          const id = new URLSearchParams(location.search).get('id');
+
+        if (doc === 'deck') {
+          const id = params.get('id');
+          let deck = payload?.doc === 'deck' ? payload.deck : null;
+          if (!deck && id) {
+            const data = await fetch(`/api/decks/${id}`).then((r) => r.json());
+            if (data.ok) deck = data.deck.outline;
+          }
+          if (!deck) {
+            sheet.innerHTML = '<p class="empty">没有找到要打印的演示。请回到 PPT 工作流点「打印 / PDF」。</p>';
+            return;
+          }
+          document.title = deck.title || '演示讲义';
+          renderDeck(deck);
+          startPrint();
+          return;
+        }
+
+        if (!payload || payload.doc === 'deck') {
+          const id = params.get('id');
+          payload = null;
           if (id) {
             const data = await fetch(`/api/versions/${id}`).then((r) => r.json());
             if (data.ok) payload = { title: data.version.label, text: data.version.rewritten_text };
           }
         }
         if (!payload) {
-          document.getElementById('sheet').innerHTML =
-            '<p class="empty">没有找到要打印的内容。请回到结果页点「打印 / PDF」。</p>';
+          sheet.innerHTML = '<p class="empty">没有找到要打印的内容。请回到结果页点「打印 / PDF」。</p>';
           return;
         }
         document.title = payload.title || '打印简历';
-        render(payload.text);
-        // 等字体就绪再拉起打印对话框，避免打印预览里字体闪一下
-        const start = () => setTimeout(() => window.print(), 200);
-        if (document.fonts?.ready) document.fonts.ready.then(start);
-        else start();
+        renderResume(payload.text);
+        startPrint();
       }
 
       load();

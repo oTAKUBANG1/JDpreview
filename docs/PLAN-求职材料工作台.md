@@ -40,24 +40,38 @@
 | T3 | `compose.js`：按决定重建稿 + 重建账目（`rebuildLedger`） | 手改写进原文没有的数字 → `BLOCK`（V3） | ✅ |
 | T4 | 版本库 + DOCX 导出 + 打印 / PDF | python-docx 解析 20 段（Heading 1 ×4、List Paragraph ×10）；打印页 4 标题 10 要点 | ✅ |
 
-### P1 · 进行中（v1.2）
+### P1 · 已完成（v1.2 / v1.3）
 
 | 任务 | 内容 | 验收标准 | 主要文件 | 状态 |
 |---|---|---|---|---|
 | T5 | 句子级重写建议（`kind: 'phrase'`），仍走 decisions / 账目 / 闸门，不允许自由生成 | 新增 ≥5 用例；默认输出仍与 v1.1 逐字节一致；编造用例仍 BLOCK | `engine/rewrite.js`、`engine/phrase.js`、`engine/compose.js` | ✅ v1.2.0（8 条新用例，110 全绿，默认输出逐字节一致） |
-| T6 | 版本差异对比：两版并列 + 行级高亮，差异点可回溯到 ledger 条目 | UI e2e 能定位到「本行来自 C01 / S1 / 手改」；只读不写 | `public/app.js`、`public/index.html` | 待做（下一步） |
+| T6 | 版本差异对比：两版并列 + 行级高亮，差异点可回溯到 ledger 条目 | UI e2e 能定位到「本行来自 C01 / S1 / 手改」；只读不写 | `engine/diff.js`、`src/server.js`、`public/app.js` | ✅ v1.3.0（8 条用例 + UI e2e 点编号定位通过） |
 | T7 | DOCX 模板层：字体 / 字号 / 页边距 / 页眉 / 对齐，可存为模板 | python-docx 解析断言模板生效；打印页与 DOCX 视觉一致 | `export/docx.js`、`public/print.html` |
 | T8 | DOCX 富结构导入：保留段落层级、加粗、列表，替换「抽纯文本」 | 导入→导出往返结构不丢；3 份真实简历回归 | `public/importers.js`、`engine/parse.js` |
 | T9 | 匹配从子串升级到同义/近义（本地词表或分词），不动闸门 | 新增样本同义命中率提升有实测数字 | `engine/keywords.js`、`engine/analyze.js` |
 
-### P2 · 之后
+### P2 · PPT 与 PDF（v1.3，首期已完成）
+
+| 任务 | 内容 | 验收标准 | 主要文件 | 状态 |
+|---|---|---|---|---|
+| D1 | 工作台导航 + 两条工作流分开 | 简历 / PPT 互相能进出；数据表分开（`resume_versions` / `decks`） | `public/index.html`、`public/deck.html` | ✅ |
+| D2 | 材料 → 大纲（节 → 页 → 要点），可存可改 | 抽取规则 12 条用例；没有材料直接报错；要点与标题都能回到材料原文 | `src/deck/outline.js` | ✅ |
+| D3 | 在线编辑 + 页面预览 | 改文字/加删页/调序/换模板；改完预览同步 | `public/deck.js` | ✅ |
+| D4 | 规则化质检 | 只报告不改写：空标题 / 要点超量 / 过长 / 重复 / 节过长 / 页数超限 | `src/deck/outline.js` | ✅ |
+| D5 | PPTX 导出（自写 OOXML，复用 `zip.js`） | 8 条结构用例；python-pptx 复读通过；**真机 PowerPoint/WPS 打开未验证** | `src/export/pptx.js` | ✅（C 类待人工） |
+| D6 | PDF 首期：导入 / 文本提取 / 导出 | 简历与 PPT 都能导入 PDF 取文字、都能打印出 PDF | `public/importers.js`、`public/print.html` | ✅（C 类待人工看分页） |
+| D7 | 工作台外壳的「清空本机数据」 | 一键清空且二次确认 | `src/store.js`、`public/` | 待做 |
+| D8 | DOCX 模板层 / 富结构导入 / 同义匹配 | 见 T7–T9 | — | 待做 |
+
+### P3 · 之后
 
 | 任务 | 内容 | 验收标准 |
 |---|---|---|
 | T10 | 求职信生成：复用 `layout` + 账目 + 闸门 | 生成信里出现简历没有的技能/数据 → BLOCK |
-| T11 | PPTX 大纲 → 生成（自写 OOXML，复用 `zip.js`） | 能打开、能改文字、python-pptx 解析页数与标题正确 |
 | T12 | 多 JD 批量对齐 / 一岗多版对照 | 同一简历对 3 个 JD 各生成一版并可并列查看 |
 | T13 | 服务端 PDF（可选） | 无浏览器依赖，A4 分页与 print.html 一致 |
+| T14 | PPTX 导入（只读文字） | 真实文件验收通过后才允许改口径；版式不承诺无损 |
+| T15 | PPT 接 LLM（大纲扩写 / 配图建议） | 默认关闭；开启前明确告知发哪些字段到哪个端点 |
 
 ## 四、明确不做
 
@@ -67,6 +81,17 @@
 - 不默认公网暴露。
 
 ## 五、验收证据（本地实测）
+
+### v1.3.0（2026-12-01）
+
+- `node test/all.js` → **146/146 通过**（v1.2 的 110 + 差异对比 8 + PPT 大纲 12 + PPTX 结构 8 + PPT 接口 6 + 服务端差异接口 2）
+- B 类（Edge + puppeteer，`tmp/ui-v13.mjs`）：
+  - 简历：版本列表出现「对比」→ 面板 5 行、变动 1 行带 `P01` → 点编号定位到账目行 → 切另一个版本当基线 → 无 orphan 警告 → JS 报错 0
+  - PPT：生成 4 节 4 页 → 改标题预览同步 → 质检 PASS → 加页 4→5 → 删页回 4 且质检重跑 → 保存进列表 → 导出 PPTX（11798 字节）→ 打印页 4 张横版
+- C 类（半自动）：python-pptx 1.0.2 复读导出文件 → 4 页、16:9（12192000×6858000）、1 master、1 layout、文字与屏幕一致
+- C 类（未做）：在 PowerPoint / WPS 里真机打开导出的 PPTX；浏览器另存 PDF 后肉眼核对分页与字形
+
+### v1.1.0（2026-12-01）
 
 - `node test/all.js` → **99/99 通过**（含 15 份真实简历 + 4 段真实 JD 回归 + 逐条决定/导出 17 条）
 - API 冒烟：分析 PASS；拒绝术语 → PASS / 事实 100；手改「服务 9000 家企业客户」→ BLOCK（V3，断言 21/22）

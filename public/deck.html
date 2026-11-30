@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PPT 工作流 · 材料 → 大纲 → 页面 → PPTX</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>◆</text></svg>" />
+  </head>
+  <body class="deck-page">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">◆</span>
+        <div>
+          <h1>PPT 工作流</h1>
+          <p class="tagline">
+            材料 → 大纲 → 页面 → PPTX。大纲里的每个字都来自你给的材料，系统只做分节、压句和分页，不替你编内容
+          </p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <nav class="workbench-nav">
+          <a class="nav-link" href="/">简历工作流</a>
+          <a class="nav-link active" href="/deck.html">PPT 工作流</a>
+        </nav>
+        <span class="pill">离线运行</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel deck-input-panel">
+        <div class="field">
+          <label for="deckTitle">演示标题</label>
+          <input id="deckTitle" type="text" placeholder="例如：2026 Q1 增长复盘" maxlength="40" />
+        </div>
+        <div class="field">
+          <label for="deckMaterial">材料（大纲草稿 / 会议纪要 / 资料片段）</label>
+          <textarea
+            id="deckMaterial"
+            spellcheck="false"
+            placeholder="把材料粘在这里。想分节就用「## 小标题」或「一、小标题」；每条要点单独一行。"
+          ></textarea>
+          <div class="field-tools">
+            <label class="file-btn">导入 PDF / DOCX<input type="file" id="deckFile" accept=".pdf,.docx" hidden /></label>
+            <label class="file-btn">截图识别<input type="file" id="deckImage" accept="image/*" hidden /></label>
+            <span class="import-status" id="deckImportStatus"></span>
+          </div>
+        </div>
+        <div class="controls">
+          <div class="control">
+            <label for="deckTemplate">模板</label>
+            <select id="deckTemplate">
+              <option value="plain" selected>plain · 白底深字</option>
+              <option value="accent">accent · 顶部色条</option>
+            </select>
+          </div>
+          <div class="control">
+            <label for="deckAspect">画幅</label>
+            <select id="deckAspect">
+              <option value="16:9" selected>16:9</option>
+              <option value="4:3">4:3</option>
+            </select>
+          </div>
+          <div class="control actions">
+            <button id="deckGenerate" class="primary">生成大纲</button>
+            <button id="deckSave" class="ghost">保存演示</button>
+            <button id="deckExport" class="ghost">导出 PPTX</button>
+            <button id="deckPrint" class="ghost">打印 / PDF</button>
+            <button id="deckSample" class="ghost">加载示例材料</button>
+            <button id="deckClear" class="ghost">清空</button>
+          </div>
+        </div>
+        <div id="deckError" class="error" hidden></div>
+        <div id="deckStatus" class="status" hidden></div>
+      </section>
+
+      <section id="deckEditor" class="panel" hidden>
+        <div class="panel-head">
+          <h2>大纲（可直接改）</h2>
+          <span class="hint" id="deckMeta"></span>
+          <div class="toolbar">
+            <button class="ghost small" id="deckAddSection">加一节</button>
+            <button class="ghost small" id="deckRepair">按材料重排</button>
+          </div>
+        </div>
+        <div id="deckOutline" class="deck-outline"></div>
+      </section>
+
+      <section id="deckPreviewPanel" class="panel" hidden>
+        <div class="panel-head">
+          <h2>页面预览</h2>
+          <span class="hint">预览和导出的 PPTX 用同一份大纲；版式是标题 + 要点，不做花活</span>
+        </div>
+        <div id="deckPreview" class="deck-preview"></div>
+      </section>
+
+      <section id="deckCheckPanel" class="panel" hidden>
+        <div class="panel-head">
+          <h2>质量检查</h2>
+          <span class="hint" id="deckCheckSummary"></span>
+        </div>
+        <div id="deckCheck" class="deck-check"></div>
+      </section>
+
+      <section id="deckListPanel" class="panel" hidden>
+        <div class="panel-head">
+          <h2>我的演示</h2>
+          <span class="hint" id="deckListNote"></span>
+        </div>
+        <div id="deckList" class="version-list"></div>
+      </section>
+    </main>
+
+    <footer>
+      <span>内容只来自材料 · 结构自动检查 · 本地运行</span>
+      <span>v1.3 · PPT 大纲 / 页面 / 质检 / PPTX</span>
+    </footer>
+
+    <script type="module" src="/deck.js"></script>
+  </body>
+</html>

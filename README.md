@@ -1,10 +1,14 @@
-# 简历 × JD 对齐 Agent（v1.2）
+# 求职材料工作台（v1.3）
 
-> v1.0 封版后加的第一块功能：**逐条采纳 / 版本保存 / DOCX + PDF 导出**。封版说明见 [CHANGELOG](CHANGELOG.md)，部署见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+> 两条独立工作流共享一个本地工作台：**简历 × JD 对齐** 和 **PPT 制作**。
+> 简历侧已闭环（分析 → 逐条采纳 → 版本 → 差异对比 → DOCX / PDF）；PPT 侧首期完成（材料 → 大纲 → 页面 → 质检 → PPTX）。
+> 封版说明见 [CHANGELOG](CHANGELOG.md)，范围与阶段见 [docs/SCOPE-产品工作区.md](docs/SCOPE-产品工作区.md)，部署见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
 粘一段 JD、一段简历，5 分钟拿到三件事：**这份岗能不能投**、**真实经历怎么往 JD 上对齐**、**JD 要但我没有的是什么、该拿什么话去补**。
+另开一条线做 PPT：粘一段材料，拿到能改的大纲、能上屏的页面、能继续编辑的 .pptx。
 
-核心约束：改写只做「重排 + 语义等价术语对齐」，**不产生任何新事实**。每处改动都记在 Fact Ledger 里，由独立的校验闸门逐条回原简历核对；JD 要而简历没有的，只进待补清单，绝不写进改写稿。**你手改的字也要过同一道闸门。**
+核心约束：改写只做「重排 + 语义等价术语对齐 + 只删不增的句式整理」，**不产生任何新事实**。每处改动都记在 Fact Ledger 里，由独立的校验闸门逐条回原简历核对；JD 要而简历没有的，只进待补清单，绝不写进改写稿。**你手改的字也要过同一道闸门。**
+PPT 侧同理：**大纲里的每个字都来自你给的材料**，系统只做分节、压句、分页，没有材料就不生成。
 
 ## 快速开始
 
@@ -13,13 +17,15 @@
 npm install          # 只装构建期依赖（pdf.js / tesseract.js / puppeteer-core）
 npm run vendor       # 生成 public/vendor/（约 25MB，离线运行时资源，不入库）
 node src/server.js
-# 浏览器打开 http://127.0.0.1:3080
+# 浏览器打开 http://127.0.0.1:3080        → 简历工作流
+#         http://127.0.0.1:3080/deck.html → PPT 工作流
 ```
 
 也可以直接看演示：`http://127.0.0.1:3080/?demo=1`（自动填示例并跑一遍）。
 
 ```bash
-node test/all.js   # 110 个用例（含 15 份真实简历 + 4 段真实 JD 回归）
+node test/all.js   # 146 个用例（含 15 份真实简历 + 4 段真实 JD 回归）
+python scripts/verify-pptx.py 导出的文件.pptx   # 第三方库独立复读（人工验收用）
 ```
 
 ## 导入方式
@@ -38,13 +44,31 @@ node test/all.js   # 110 个用例（含 15 份真实简历 + 4 段真实 JD 回
 - **优先级（服务端硬规则，不靠前端清状态）**：手改 > 句式采纳 > 采纳/拒绝 > 默认。一行只要有非空手改，这行就归你：输出用你的文本，账目里也不再记这行的 AI 改动（内容变了记 `manual`，改回原文则这条改动整个不存在）。所以 `reject` 和手改同时提交时，按用户文本走，不按 `reject` 走。
 - **每次改动都重新跑闸门**：`POST /api/compose` 用「原简历 + 你的决定」重拼，再跑 V1–V5，结果实时刷到「校验报告」。
 - **版本**：保存后进本机 `data/jdpool.sqlite` 的 `resume_versions` 表，存的是原文 + 决定 + 闸门结果，所以回滚可复现。可查看、导出、删除。
+- **版本差异对比（v1.3）**：版本行点「对比」，默认拿**原简历**当基线，也可以下拉换成另一个版本。左原文右新版逐行高亮，每处变动右边挂 `C01 / P01 / M01` 编号，点了滚到下方账目行。只读：不改稿、不新增改写能力。
+
+排序改动不改变任何一行文字，在纯文本 diff 里会表现成「删一处、加一处」；`pairMoves` 把文本相同的一删一加认成「移动」，不算「找不到账目的新增」。每处真实变动都能指回一条账；指不回去的会计入 `orphan_changes` 并在面板上警告——账目和稿子不一致这件事必须被看见。
+
+## PPT 工作流
+
+打开 `/deck.html`（或点顶部导航的「PPT 工作流」）。
+
+| 步骤 | 做什么 | 边界 |
+|---|---|---|
+| 材料 | 粘贴大纲草稿 / 会议纪要；或导入 PDF、DOCX、截图 OCR（全本机） | 没有材料就不生成——直接报错，不脑补 |
+| 大纲 | 按 `#`/`##`、中文序号、「短行 + 列表项」三种依据分节，每条要点一行 | 只做去标记、压句（按标点截断，结果是原文前缀）、分页 |
+| 编辑 | 改标题、改要点、加删页、调序、加节、换模板 / 画幅 | 改的是大纲 JSON，不碰渲染结果 |
+| 质检 | 空标题、要点超量（>6）、要点过长（>60 字）、重复要点、节过长、总页数超限 | **只报告，不自动改写** |
+| 导出 | PPTX（可继续在 PowerPoint / WPS 编辑文字和版式）、打印 / PDF（A4 横向讲义） | 版式重排导出，不承诺第三方 PPTX 保真 |
+
+PPT 的数据存在 `decks` 表，和 `resume_versions` 完全分开：PPT 不读简历，简历也不读 PPT。两条流只在「工作台导航」这一层共享。
 
 ## 导出
 
 | 方式 | 用法 | 说明 |
 |---|---|---|
 | DOCX | 「导出 DOCX」按钮 / `POST /api/export/docx` | 手写最小 OOXML，零依赖；标题层级、条目缩进正常，WPS/Word 可继续编辑 |
-| PDF | 「打印 / PDF」→ 浏览器打印对话框 → 另存为 PDF | A4、条目不跨页、标题不孤行；不做服务端套版，所见即所印 |
+| PPTX | 「导出 PPTX」按钮 / `POST /api/decks/pptx` | 手写最小 OOXML（presentation + master + layout + theme 四件套），复用同一个 zip 写盘器 |
+| PDF | 「打印 / PDF」→ 浏览器打印对话框 → 另存为 PDF | 简历 A4 纵向、PPT A4 横向讲义；不做服务端套版，所见即所印 |
 
 ## 用户档案与匹配矩阵
 点「生成档案」会把简历抽成结构化档案：学历、工作年限、能力项（每条带原文证据）、量化亮点。档案只存浏览器本地，不上传服务器。
@@ -110,16 +134,18 @@ npm run review -- --since <上一个版本或 commit>     # 2. 生成 reviews/v<
 ## 目录
 
 ```
-public/           前端（无构建步骤）；importers.js 负责 PDF/DOCX/OCR，print.html 是打印版
+public/           前端（无构建步骤）；index.html 简历 / deck.html PPT；importers.js 负责 PDF/DOCX/OCR
+public/print.html 打印版：?doc=resume 纵向 A4、?doc=deck 横向 A4 讲义
 public/vendor/    npm run vendor 生成的离线资源（不入库）
-src/engine/       规则引擎（解析/匹配/改写/闸门/硬门槛），compose.js 负责按决定重拼，phrase.js 是只删不增的句式整理
-src/export/       zip.js（自写 zip）+ docx.js（最小 OOXML）
+src/engine/       简历规则引擎（解析/匹配/改写/闸门/硬门槛），compose.js 按决定重拼，phrase.js 句式整理，diff.js 版本对比
+src/deck/         PPT 大纲抽取与质检（outline.js）
+src/export/       zip.js（自写 zip）+ docx.js / pptx.js（最小 OOXML）
 src/fetcher.js    链接导入 + SSRF 防护
 src/server.js     零依赖 HTTP 服务
-scripts/          review-bundle.mjs（发版审查包）、vendor-assets.mjs、browser-verify.mjs
+scripts/          review-bundle.mjs（发版审查包）、vendor-assets.mjs、verify-pptx.py（第三方库复读）
 reviews/          每版审查包与外部审查记录（入库，便于给审查方一个稳定地址）
 test/             node:test 用例
-docs/ PRD、项目状态、交付说明
+docs/ PRD、项目状态、范围与阶段、交付说明
 plan/             任务树与路线图
 log/ test/        实现日志与测试报告
 ```
@@ -129,11 +155,13 @@ log/ test/        实现日志与测试报告
 - 中文靠词库匹配，长尾岗位（细分行业/小众工具）会漏，会在 JD 解析里显式暴露，不会静默吞掉。
 - 扫描版 PDF 没有文字层，需走截图 OCR；OCR 只认印刷体，识别结果需人工核对。
 - 登录墙 / 强反爬站点（如 BOSS 直聘）的链接抓不到，会提示改用截图。
-- 不做自由改写（LLM 重写句子）——v0.3 接模型后，规则引擎转为确定性闸门。
+- 不做自由改写（LLM 重写句子）——现在能做到的是术语对齐、排序、句式删减、逐条手改。
 - DOCX 是最小 OOXML：没有页眉页脚、分栏、表格套版；复杂模板要自己二次排版。
-- PDF 走浏览器打印，字体取决于本机（换机器可能字形不同）；不做服务端字体嵌入。
-- 简历版本存在本机 `data/jdpool.sqlite`，**包含简历原文**；删版本、删数据都只能在这台机器上做，不做云同步。
+- **PPTX 是重新排版导出，不是对已有 PPTX 的保真解析**。首期不做 PPTX 导入；将来若做，只承诺「文字可读、可改、结构大致保留」，版式不保证无损。
+- **PDF 导出走浏览器打印**：分页与字形由浏览器和本机字体决定，换机器可能不同；不做服务端排版引擎（那要引第三方库，和零依赖约束冲突）。
+- **PDF 导入只取文字层**：版式、表格、双栏、加粗全丢；扫描件必须另走 OCR。
+- 打印页里的 PPT 是 A4 横向讲义，不是 16:9 幻灯片原尺寸；要 16:9 请用导出的 PPTX。
+- 简历版本和 PPT 都存在本机 `data/jdpool.sqlite`，**含简历原文**；删单条有按钮，清空整库目前只能停服务后手删文件（一键清空列在 P2）。
+- 全程不发外部模型：唯一的出网调用是链接导入（`src/fetcher.js`），其余都在本机。
 
-细节见 [docs/DELIVER.md](docs/DELIVER.md)、[docs/PRD.md](docs/PRD.md)、[plan/ROADMAP-v0.2.md](plan/ROADMAP-v0.2.md)。
-
-细节见 [docs/DELIVER.md](docs/DELIVER.md)、[docs/PRD.md](docs/PRD.md)。
+细节见 [docs/SCOPE-产品工作区.md](docs/SCOPE-产品工作区.md)、[docs/DELIVER.md](docs/DELIVER.md)、[docs/PRD.md](docs/PRD.md)。

@@ -17,6 +17,10 @@
         </div>
       </div>
       <div class="topbar-meta">
+        <nav class="workbench-nav">
+          <a class="nav-link active" href="/">简历工作流</a>
+          <a class="nav-link" href="/deck.html">PPT 工作流</a>
+        </nav>
         <span class="pill">离线运行</span>
         <span class="pill">事实一致率一票否决</span>
       </div>
@@ -184,11 +188,19 @@
         </div>
         <div id="versionList" class="version-list"></div>
       </section>
+
+      <section id="diff-panel" class="panel diff-panel" hidden>
+        <div class="panel-head">
+          <h2>版本差异对比</h2>
+          <span class="hint">只读对比：不改稿、不新增改写能力。点右侧编号可以跳到下方的账目</span>
+        </div>
+        <div id="diffBody"></div>
+      </section>
     </main>
 
     <footer>
       <span>缺失不编造 · 改动可溯源 · 本地运行</span>
-      <span>v1.2 · 逐条采纳 / 句式 / 版本 / 导出</span>
+      <span>v1.3 · 逐条采纳 / 句式 / 版本对比 / 导出</span>
     </footer>
 
     <script type="module" src="/app.js"></script>

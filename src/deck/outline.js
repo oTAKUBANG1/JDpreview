@@ -1,0 +1,304 @@
+// PPT 大纲：把「用户给的材料」切成 节 → 页 → 要点。
+//
+// 一条铁律：**这里不生成材料里没有的文字**。
+// - 所有标题和要点都来自材料原文，允许的处理只有三种：去标记（#/-/1.）、去编号、超长截断。
+// - 没有材料就出不来大纲，直接报错，不拿「AI 脑补」凑页数。
+// - 页数、每页要点数、每页字数这些是**结构约束**，只影响怎么切，不影响写什么。
+// 所以大纲在任何时候都能回答「这句话出自材料的哪一行」——`source_line` 就是干这个的。
+
+export const LIMITS = {
+  maxBulletsPerPage: 6,
+  maxBulletChars: 60,
+  maxTitleChars: 40,
+  maxPagesPerSection: 8,
+  maxPages: 40,
+  maxSections: 12,
+};
+
+/** 去掉材料里的排版标记，只留内容本身 */
+export function cleanLine(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^[-–—•·*+]\s+/, '')
+    .replace(/^\d+[.、)]\s*/, '')
+    .replace(/^[（(]\d+[)）]\s*/, '')
+    .replace(/^[一二三四五六七八九十]+[、.]\s*/, '')
+    .trim();
+}
+
+/**
+ * 这一行像不像一个小标题（分节的依据）。
+ *
+ * 判断顺序很重要，也踩过坑：`1.` / `2.` 这种阿拉伯数字编号在材料里绝大多数是**枚举要点**，
+ * 不是分节标题。早先把它当标题，结果「1. 落地页跳出率高 / 2. 客服响应慢」被拆成两个空节，
+ * 内容全被丢掉。所以现在编号行一律先按内容处理。
+ */
+export function isHeading(raw, nextRaw = '') {
+  const text = String(raw ?? '').trim();
+  if (!text) return false;
+  if (/^#+\s+/.test(text)) return true; // markdown 标题，最明确
+  const bare = cleanLine(text);
+  if (!bare || bare.length > 24) return false;
+  if (/[。；;！!？?]$/.test(bare)) return false; // 带句末标点是内容
+  if (/^[一二三四五六七八九十]+[、.]\s*/.test(text)) return true; // 中文序号基本只做分级
+  // 列表项本身不是标题（哪怕是 `1. 标题样式` 的写法）
+  if (/^[-–—•·*+]\s+/.test(text) || /^\d+[.、)]\s*/.test(text)) return false;
+  // 纯短行：只有下一行是列表项时才算标题，否则它自己就是一条内容
+  const next = String(nextRaw ?? '').trim();
+  const nextIsItem = /^[-–—•·*+]\s+/.test(next) || /^\d+[.、)]\s*/.test(next);
+  return nextIsItem;
+}
+
+/** 超长要点按标点截断；没有标点才硬截并加省略号 —— 截断不改写，只是取前半句 */
+export function clipText(text, limit = LIMITS.maxBulletChars) {
+  const value = String(text ?? '').trim();
+  if (value.length <= limit) return value;
+  const cut = value.slice(0, limit);
+  const lastMark = Math.max(
+    cut.lastIndexOf('，'),
+    cut.lastIndexOf('；'),
+    cut.lastIndexOf('。'),
+    cut.lastIndexOf('、'),
+    cut.lastIndexOf(','),
+    cut.lastIndexOf(';'),
+  );
+  if (lastMark >= limit / 3) return cut.slice(0, lastMark).trim();
+  return `${cut.trim()}…`;
+}
+
+function newId(prefix, index) {
+  return `${prefix}${index + 1}`;
+}
+
+/**
+ * 材料 → 大纲。
+ * @param {{title?:string, material:string}} input
+ * @returns {{ok:true, deck:object, notes:string[]} | {ok:false, error:string}}
+ */
+export function outlineFromMaterial({ title = '', material = '' } = {}) {
+  const rawLines = String(material ?? '').split('\n');
+  const lines = rawLines
+    .map((raw, index) => ({ raw, index: index + 1 }))
+    .filter(({ raw }) => cleanLine(raw));
+
+  if (!lines.length) {
+    return {
+      ok: false,
+      error: '没有材料就没有大纲：本系统只从你给的文字里抽取，不替你编内容。请先粘贴大纲草稿、会议纪要或资料。',
+    };
+  }
+
+  const deckTitle = String(title ?? '').trim().slice(0, LIMITS.maxTitleChars) || '未命名演示';
+  // header：材料开头、第一个小标题之前的内容（通常是背景/概述）
+  const sections = [];
+  let current = null;
+
+  const contents = lines.map((line) => cleanLine(line.raw));
+  lines.forEach((line, i) => {
+    if (isHeading(line.raw, lines[i + 1]?.raw ?? '')) {
+      current = {
+        title: clipText(contents[i], LIMITS.maxTitleChars),
+        items: [],
+        source_line: line.index,
+      };
+      sections.push(current);
+      return;
+    }
+    if (!current) {
+      current = { title: '', items: [], source_line: line.index, leading: true };
+      sections.push(current);
+    }
+    current.items.push({ text: contents[i], source_line: line.index });
+  });
+
+  // 开头的无标题段：用演示标题兜底（不是新造文字，是把用户自己填的标题拿来当节名）
+  if (sections[0]?.leading && !sections[0].title) sections[0].title = deckTitle;
+
+  const notes = [];
+  const out = [];
+  if (sections.length > LIMITS.maxSections) {
+    notes.push(`材料里有 ${sections.length} 个分节，超过 ${LIMITS.maxSections} 节上限，多余的已略去`);
+  }
+  for (const sec of sections.slice(0, LIMITS.maxSections)) {
+    if (!sec.items.length) continue;
+    const pages = [];
+    for (let i = 0; i < sec.items.length; i += LIMITS.maxBulletsPerPage) {
+      const chunk = sec.items.slice(i, i + LIMITS.maxBulletsPerPage);
+      if (pages.length >= LIMITS.maxPagesPerSection) {
+        notes.push(`「${sec.title}」超过 ${LIMITS.maxPagesPerSection} 页，多余条目已略去（原文仍在材料里）`);
+        break;
+      }
+      const bullets = chunk.map((item) => clipText(item.text));
+      pages.push({
+        id: '',
+        title: pages.length === 0 ? sec.title : `${sec.title}（续）`,
+        bullets,
+        source_lines: chunk.map((item) => item.source_line),
+      });
+    }
+    if (!pages.length) continue;
+    out.push({ id: '', title: sec.title, pages });
+  }
+
+  if (!out.length) return { ok: false, error: '材料里没有可用的内容行，无法抽取大纲。' };
+
+  // 全局页号上限
+  let pageCount = 0;
+  for (const sec of out) {
+    if (pageCount >= LIMITS.maxPages) {
+      sec.pages = [];
+      continue;
+    }
+    const room = LIMITS.maxPages - pageCount;
+    if (sec.pages.length > room) sec.pages = sec.pages.slice(0, room);
+    pageCount += sec.pages.length;
+  }
+  const trimmed = out.filter((sec) => sec.pages.length);
+  if (trimmed.length < out.length) notes.push(`总页数超过 ${LIMITS.maxPages} 页，超出的已略去`);
+
+  return {
+    ok: true,
+    notes,
+    deck: normalizeDeck({
+      title: deckTitle,
+      subtitle: '',
+      template: 'plain',
+      aspect: '16:9',
+      sections: trimmed,
+      source: { chars: String(material).length, lines: lines.length },
+    }),
+  };
+}
+
+// 硬上限：只用来挡住明显异常（粘贴了一整段长文），不是排版目标。
+// 超长但不超过它的内容**原样保留**——用户手写的句子不能被系统悄悄截断，只在质检里提示。
+const HARD_BULLET_CHARS = 200;
+const HARD_TITLE_CHARS = 120;
+
+function safeLine(value, hardLimit) {
+  const clean = cleanLine(value);
+  return clean.length > hardLimit ? clean.slice(0, hardLimit) : clean;
+}
+
+/**
+ * 规范化 / 校验一份大纲（UI 编辑后的回传、以及库里读出来的历史数据都要过这里）。
+ * 未知字段一律丢掉，id 重排，避免前端塞进来的东西污染导出。
+ * 注意这里**不做压句**：截断只发生在 outlineFromMaterial（自动抽取那一步）。
+ */
+export function normalizeDeck(raw = {}) {
+  const title = safeLine(raw.title ?? '', HARD_TITLE_CHARS) || '未命名演示';
+  const subtitle = safeLine(raw.subtitle ?? '', HARD_TITLE_CHARS);
+  const template = ['plain', 'accent'].includes(raw.template) ? raw.template : 'plain';
+  const aspect = raw.aspect === '4:3' ? '4:3' : '16:9';
+  const sections = [];
+  for (const sec of Array.isArray(raw.sections) ? raw.sections : []) {
+    const pages = [];
+    for (const page of Array.isArray(sec?.pages) ? sec.pages : []) {
+      const bullets = (Array.isArray(page?.bullets) ? page.bullets : [])
+        .map((b) => safeLine(b, HARD_BULLET_CHARS))
+        .filter(Boolean)
+        .slice(0, LIMITS.maxBulletsPerPage);
+      pages.push({
+        id: '',
+        title: safeLine(page?.title ?? '', HARD_TITLE_CHARS),
+        bullets,
+        source_lines: Array.isArray(page?.source_lines) ? page.source_lines.slice(0, 20) : [],
+      });
+    }
+    if (!pages.length) continue;
+    sections.push({ id: '', title: safeLine(sec?.title ?? '', HARD_TITLE_CHARS), pages });
+  }
+  // id 一律由服务端重排：UI 传来的 id 不可信，重复 id 会让「改这一页」改到别人头上
+  let n = 0;
+  sections.forEach((sec, si) => {
+    sec.id = newId('S', si);
+    sec.pages.forEach((page, pi) => {
+      n += 1;
+      page.id = newId('P', pi);
+      page.section_id = sec.id;
+    });
+  });
+  return {
+    title,
+    subtitle,
+    template,
+    aspect,
+    sections: sections.slice(0, LIMITS.maxSections),
+    total_pages: n,
+    source: {
+      chars: Number(raw.source?.chars ?? 0) || 0,
+      lines: Number(raw.source?.lines ?? 0) || 0,
+    },
+  };
+}
+
+/** 大纲 → 一页一页的扁平列表（渲染和导出都按这个顺序） */
+export function flattenPages(deck) {
+  const pages = [];
+  for (const sec of deck?.sections ?? []) {
+    for (const page of sec.pages ?? []) {
+      pages.push({ ...page, section_title: sec.title, section_id: sec.id });
+    }
+  }
+  return pages;
+}
+
+/**
+ * 规则化质检：只报告问题，不自动改写。
+ * 因为所有文字都来自材料，这里查的是「能不能上屏」的结构问题，不是内容对错。
+ */
+export function qualityCheck(deck) {
+  const issues = [];
+  const pages = flattenPages(deck);
+  if (!pages.length) {
+    issues.push({ level: 'fatal', code: 'deck_empty', page_id: '', message: '一个页面都没有，先填材料再生成大纲。' });
+    return { verdict: 'BLOCK', issues, pages: 0 };
+  }
+  if (pages.length > LIMITS.maxPages) {
+    issues.push({ level: 'fatal', code: 'page_overflow', page_id: '', message: `共 ${pages.length} 页，超过 ${LIMITS.maxPages} 页上限。` });
+  }
+  for (const sec of deck.sections) {
+    if (!sec.title) {
+      issues.push({ level: 'warn', code: 'section_title_empty', page_id: sec.pages[0]?.id ?? '', message: '有分节没有标题，讲义时不好交代。' });
+    }
+    if (sec.pages.length > LIMITS.maxPagesPerSection) {
+      issues.push({ level: 'warn', code: 'section_too_long', page_id: sec.id, message: `「${sec.title}」有 ${sec.pages.length} 页，建议拆成两节。` });
+    }
+  }
+  for (const page of pages) {
+    if (!page.title) {
+      issues.push({ level: 'warn', code: 'page_title_empty', page_id: page.id, message: '这一页没有标题。' });
+    } else if (page.title.length > LIMITS.maxTitleChars) {
+      issues.push({ level: 'warn', code: 'page_title_long', page_id: page.id, message: `标题 ${page.title.length} 字，超过 ${LIMITS.maxTitleChars} 字。` });
+    }
+    if (!page.bullets.length) {
+      issues.push({ level: 'warn', code: 'page_bullets_empty', page_id: page.id, message: '这一页没有要点。' });
+    }
+    if (page.bullets.length > LIMITS.maxBulletsPerPage) {
+      issues.push({ level: 'warn', code: 'page_bullets_overflow', page_id: page.id, message: `${page.bullets.length} 条要点超过 ${LIMITS.maxBulletsPerPage} 条，上屏会挤。` });
+    }
+    const seen = new Set();
+    for (const bullet of page.bullets) {
+      if (!bullet) {
+        issues.push({ level: 'warn', code: 'bullet_empty', page_id: page.id, message: '有一条空要点。' });
+        continue;
+      }
+      if (bullet.length > LIMITS.maxBulletChars) {
+        issues.push({ level: 'warn', code: 'bullet_too_long', page_id: page.id, message: `要点 ${bullet.length} 字，超过 ${LIMITS.maxBulletChars} 字：${bullet.slice(0, 12)}…` });
+      }
+      if (seen.has(bullet)) {
+        issues.push({ level: 'warn', code: 'bullet_duplicate', page_id: page.id, message: `这一页有重复要点：${bullet.slice(0, 12)}…` });
+      }
+      seen.add(bullet);
+    }
+  }
+  const fatal = issues.filter((i) => i.level === 'fatal').length;
+  const warn = issues.filter((i) => i.level === 'warn').length;
+  return {
+    verdict: fatal ? 'BLOCK' : warn ? 'REVIEW' : 'PASS',
+    issues,
+    pages: pages.length,
+    bullets: pages.reduce((sum, p) => sum + p.bullets.length, 0),
+  };
+}

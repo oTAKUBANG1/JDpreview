@@ -9,6 +9,9 @@ import { analyze } from './engine/pipeline.js';
 import { gate } from './engine/gate.js';
 import { applyDecisions } from './engine/compose.js';
 import { buildDocx } from './export/docx.js';
+import { buildPptx, PPTX_MIME } from './export/pptx.js';
+import { outlineFromMaterial, normalizeDeck, qualityCheck } from './deck/outline.js';
+import { buildDiff, attributeRemovals } from './engine/diff.js';
 import { fetchPage } from './fetcher.js';
 import { openStore } from './store.js';
 import { recommendJobs } from './recommend.js';
@@ -96,7 +99,7 @@ export function createApp(options = {}) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        return json(res, 200, { ok: true, version: '1.2.0' });
+        return json(res, 200, { ok: true, version: '1.3.0' });
       }
       if (req.method === 'GET' && url.pathname === '/api/samples') {
         return json(res, 200, {
@@ -227,11 +230,50 @@ export function createApp(options = {}) {
         });
         return json(res, 200, { ok: true, ...saved });
       }
-      const versionMatch = url.pathname.match(/^\/api\/versions\/(\d+)(\/docx)?$/);
+      const versionMatch = url.pathname.match(/^\/api\/versions\/(\d+)(\/(docx|diff))?$/);
       if (versionMatch) {
         const id = Number(versionMatch[1]);
         const row = store.getVersion(id);
         if (!row) return json(res, 404, { ok: false, error: '版本不存在' });
+
+        // —— 版本差异：只读对比，不改稿 ——
+        // against=raw（默认）：原简历 vs 该版本；against=<id>：另一个版本 vs 该版本。
+        // 改动行一律用「目标版本」的账目归因，所以点开就能知道这行来自 C01 / P01 / M01。
+        if (req.method === 'GET' && versionMatch[3] === 'diff') {
+          const against = String(url.searchParams.get('against') ?? 'raw');
+          let beforeText = row.resume_text;
+          let beforeLabel = '原始简历';
+          let beforeLedger = [];
+          if (against !== 'raw') {
+            const other = store.getVersion(Number(against));
+            if (!other) return json(res, 404, { ok: false, error: '用于对比的版本不存在' });
+            beforeText = other.rewritten_text;
+            beforeLabel = other.label;
+            beforeLedger = other.ledger;
+          }
+          const diff = buildDiff({
+            beforeText,
+            beforeLabel,
+            afterText: row.rewritten_text,
+            afterLabel: row.label,
+            ledger: row.ledger,
+          });
+          // 删除行只能用「基线版本」的账目解释：它在这一版里已经没了
+          if (beforeLedger.length) {
+            attributeRemovals(
+              diff.ops.filter((op) => op.op === 'del'),
+              beforeLedger,
+            );
+          }
+          return json(res, 200, {
+            ok: true,
+            id: row.id,
+            label: row.label,
+            against,
+            ...diff,
+          });
+        }
+
         if (req.method === 'GET' && versionMatch[2]) {
           const buf = buildDocx({ text: row.rewritten_text, title: row.label });
           return attachment(res, buf, `${row.label.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
@@ -239,6 +281,73 @@ export function createApp(options = {}) {
         if (req.method === 'GET') return json(res, 200, { ok: true, version: row });
         if (req.method === 'DELETE') {
           store.deleteVersion(id);
+          return json(res, 200, { ok: true, deleted: id });
+        }
+      }
+
+      // —— PPT：材料 → 大纲 → 页面 → 质检 → PPTX ——
+      // 全程不生成材料里没有的文字（见 deck/outline.js 的注释）。这里只做输入校验和落库。
+      if (req.method === 'POST' && url.pathname === '/api/decks/outline') {
+        const body = await readBody(req);
+        const result = outlineFromMaterial({
+          title: String(body.title ?? ''),
+          material: String(body.material ?? ''),
+        });
+        if (!result.ok) return json(res, 422, { ok: false, error: result.error });
+        return json(res, 200, {
+          ok: true,
+          deck: result.deck,
+          notes: result.notes,
+          check: qualityCheck(result.deck),
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/decks/check') {
+        const body = await readBody(req);
+        const deck = normalizeDeck(body.outline ?? body.deck ?? {});
+        return json(res, 200, { ok: true, deck, check: qualityCheck(deck) });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/decks') {
+        return json(res, 200, { ok: true, total: store.countDecks(), items: store.listDecks({ limit: 50 }) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/decks') {
+        const body = await readBody(req);
+        const deck = normalizeDeck(body.outline ?? {});
+        if (!deck.total_pages) return json(res, 422, { ok: false, error: '大纲里还没有页面，存不了' });
+        const saved = store.saveDeck({ outline: deck, materialText: String(body.material_text ?? '') });
+        return json(res, 200, { ok: true, ...saved, deck });
+      }
+      // 未保存也能导：导出按提交上来的大纲走，避免「先存再导」多一步
+      if (req.method === 'POST' && url.pathname === '/api/decks/pptx') {
+        const body = await readBody(req);
+        const deck = normalizeDeck(body.outline ?? {});
+        if (!deck.total_pages) return json(res, 422, { ok: false, error: '大纲里还没有页面，导不出' });
+        const buf = buildPptx(deck);
+        const name = `${(deck.title || '演示').replace(/[\\/:*?"<>|]/g, '_')}.pptx`;
+        return attachment(res, buf, name, PPTX_MIME);
+      }
+      const deckMatch = url.pathname.match(/^\/api\/decks\/(\d+)(\/pptx)?$/);
+      if (deckMatch) {
+        const id = Number(deckMatch[1]);
+        const row = store.getDeck(id);
+        if (!row) return json(res, 404, { ok: false, error: '演示不存在' });
+        if (req.method === 'GET' && deckMatch[2]) {
+          const deck = normalizeDeck(row.outline ?? {});
+          const buf = buildPptx(deck);
+          const name = `${(deck.title || '演示').replace(/[\\/:*?"<>|]/g, '_')}.pptx`;
+          return attachment(res, buf, name, PPTX_MIME);
+        }
+        if (req.method === 'GET') return json(res, 200, { ok: true, deck: row });
+        if (req.method === 'PUT') {
+          const body = await readBody(req);
+          const deck = normalizeDeck(body.outline ?? row.outline ?? {});
+          const ok = store.updateDeck(id, {
+            outline: deck,
+            materialText: body.material_text ?? row.material_text ?? '',
+          });
+          return json(res, ok ? 200 : 404, ok ? { ok: true, id, deck } : { ok: false, error: '演示不存在' });
+        }
+        if (req.method === 'DELETE') {
+          store.deleteDeck(id);
           return json(res, 200, { ok: true, deleted: id });
         }
       }
