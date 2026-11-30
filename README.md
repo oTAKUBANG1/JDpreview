@@ -1,6 +1,6 @@
-# 求职材料工作台（v1.3）
+# 求职材料工作台（v1.4）
 
-> 两条独立工作流共享一个本地工作台：**简历 × JD 对齐** 和 **PPT 制作**。
+> 两条独立工作流共享一个本地工作台：**简历 × JD 对齐** 和 **PPT 制作**，外加一个 **PDF 材料**入口。
 > 简历侧已闭环（分析 → 逐条采纳 → 版本 → 差异对比 → DOCX / PDF）；PPT 侧首期完成（材料 → 大纲 → 页面 → 质检 → PPTX）。
 > 封版说明见 [CHANGELOG](CHANGELOG.md)，范围与阶段见 [docs/SCOPE-产品工作区.md](docs/SCOPE-产品工作区.md)，部署见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
@@ -17,11 +17,17 @@ PPT 侧同理：**大纲里的每个字都来自你给的材料**，系统只做
 npm install          # 只装构建期依赖（pdf.js / tesseract.js / puppeteer-core）
 npm run vendor       # 生成 public/vendor/（约 25MB，离线运行时资源，不入库）
 node src/server.js
-# 浏览器打开 http://127.0.0.1:3080        → 简历工作流
-#         http://127.0.0.1:3080/deck.html → PPT 工作流
+# 浏览器打开 http://127.0.0.1:3080 → 项目总览，从左侧栏进三个工作区
 ```
 
-也可以直接看演示：`http://127.0.0.1:3080/?demo=1`（自动填示例并跑一遍）。
+| 页面 | 地址 | 干什么 |
+|---|---|---|
+| 项目总览 | `/` | 三个入口 + 本机已保存的简历版本 / PPT 演示 |
+| 简历优化 | `/resume.html` | 分析、逐条采纳、版本、差异对比、导出 |
+| PPT 制作 | `/deck.html` | 材料 → 大纲 → 页面 → 质检 → PPTX |
+| PDF 材料 | `/pdf.html` | 导入 PDF 取文字，核对后送往简历或 PPT |
+
+也可以直接看演示：`http://127.0.0.1:3080/resume.html?demo=1`（自动填示例并跑一遍）。
 
 ```bash
 node test/all.js   # 146 个用例（含 15 份真实简历 + 4 段真实 JD 回归）
@@ -134,20 +140,23 @@ npm run review -- --since <上一个版本或 commit>     # 2. 生成 reviews/v<
 ## 目录
 
 ```
-public/           前端（无构建步骤）；index.html 简历 / deck.html PPT；importers.js 负责 PDF/DOCX/OCR
-public/print.html 打印版：?doc=resume 纵向 A4、?doc=deck 横向 A4 讲义
-public/vendor/    npm run vendor 生成的离线资源（不入库）
-src/engine/       简历规则引擎（解析/匹配/改写/闸门/硬门槛），compose.js 按决定重拼，phrase.js 句式整理，diff.js 版本对比
-src/deck/         PPT 大纲抽取与质检（outline.js）
-src/export/       zip.js（自写 zip）+ docx.js / pptx.js（最小 OOXML）
-src/fetcher.js    链接导入 + SSRF 防护
-src/server.js     零依赖 HTTP 服务
-scripts/          review-bundle.mjs（发版审查包）、vendor-assets.mjs、verify-pptx.py（第三方库复读）
-reviews/          每版审查包与外部审查记录（入库，便于给审查方一个稳定地址）
-test/             node:test 用例
-docs/ PRD、项目状态、范围与阶段、交付说明
-plan/             任务树与路线图
-log/ test/        实现日志与测试报告
+public/index.html    项目总览（外壳首页）
+public/resume.html   简历工作流；public/deck.html PPT 工作流；public/pdf.html PDF 材料
+public/home.js / pdf.js / app.js / deck.js  四个页面各自的脚本（无构建步骤）
+public/importers.js  浏览器端导入：PDF（pdf.js）/ DOCX（自解 zip）/ 截图（tesseract）
+public/print.html    打印版：?doc=resume 纵向 A4、?doc=deck 横向 A4 讲义
+public/vendor/       npm run vendor 生成的离线资源（不入库）
+src/engine/          简历规则引擎（解析/匹配/改写/闸门/硬门槛），compose.js 按决定重拼，phrase.js 句式整理，diff.js 版本对比
+src/deck/            PPT 大纲抽取与质检（outline.js）
+src/export/          zip.js（自写 zip）+ docx.js / pptx.js（最小 OOXML）
+src/fetcher.js       链接导入 + SSRF 防护
+src/server.js        零依赖 HTTP 服务
+scripts/             review-bundle.mjs（发版审查包）、vendor-assets.mjs、verify-pptx.py（第三方库复读）
+reviews/             每版审查包与外部审查记录（入库，便于给审查方一个稳定地址）
+test/                node:test 用例
+docs/                PRD、项目状态、范围与阶段、交付说明
+plan/                任务树与路线图
+log/ test/           实现日志与测试报告
 ```
 
 ## 已知限制

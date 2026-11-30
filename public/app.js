@@ -1079,6 +1079,33 @@ fetch('/api/samples')
   })
   .catch(() => {});
 
+// —— 从 PDF 材料页或总览页带过来的东西 ——
+// handoff：PDF 页提取并核对过的文字 → 直接填进简历框（不自动跑，先让人看一眼）
+// ?version=<id>：总览页点某条版本 → 直接打开那一版的只读视图
+function applyHandoff() {
+  let payload = null;
+  try {
+    payload = JSON.parse(sessionStorage.getItem('jdpreview:handoff') || 'null');
+  } catch {
+    payload = null;
+  }
+  if (payload?.to === 'resume' && payload.text) {
+    $('#resume').value = payload.text;
+    note('已从 PDF 材料页带入核对过的文字，填在「原始简历」里。补上 JD 就能分析。', 'ok');
+    try {
+      sessionStorage.removeItem('jdpreview:handoff');
+    } catch {
+      /* 隐私模式下删不掉也不影响 */
+    }
+  }
+  const versionId = new URLSearchParams(location.search).get('version');
+  if (versionId) {
+    viewVersion(Number(versionId)).then(() => loadVersions());
+  }
+}
+
+applyHandoff();
+
 $$('.tab').forEach((b) => b.addEventListener('click', () => tab(b.dataset.tab)));
 
 document.addEventListener('click', async (e) => {

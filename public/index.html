@@ -3,206 +3,95 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>简历 × JD 对齐 Agent</title>
+    <title>项目总览 · 求职材料工作台</title>
     <link rel="stylesheet" href="/styles.css" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▦</text></svg>" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <span class="logo">◎</span>
-        <div>
-          <h1>简历 × JD 对齐 Agent</h1>
-          <p class="tagline">判断这份岗位值不值得投，并把简历里已有的事实对齐到 JD 上，每处改动都能回到原文核对</p>
-        </div>
-      </div>
-      <div class="topbar-meta">
-        <nav class="workbench-nav">
-          <a class="nav-link active" href="/">简历工作流</a>
-          <a class="nav-link" href="/deck.html">PPT 工作流</a>
+    <div class="app">
+      <aside class="side">
+        <div class="logo">JD<em>preview</em></div>
+        <nav class="side-nav">
+          <a class="nav on" href="/"><span>▦</span>项目总览</a>
+          <a class="nav" href="/resume.html"><span>▤</span>简历优化</a>
+          <a class="nav" href="/deck.html"><span>▣</span>PPT 制作</a>
+          <a class="nav" href="/pdf.html"><span>▧</span>PDF 材料</a>
         </nav>
-        <span class="pill">离线运行</span>
-        <span class="pill">事实一致率一票否决</span>
-      </div>
-    </header>
+        <div class="privacy">
+          <b>⌑ 隐私与本机数据</b>
+          全部数据存在本机 <code>data/jdpool.sqlite</code>，不加密、不上传，也没有任何遥测。
+        </div>
+      </aside>
 
-    <main>
-      <section class="panel input-panel">
-        <div class="field">
-          <label for="jd">目标岗位 JD</label>
-          <textarea id="jd" spellcheck="false" placeholder="粘贴目标岗位 JD 原文，建议包含岗位职责与任职要求。"></textarea>
-          <div class="field-tools">
-            <label class="file-btn">上传 PDF / DOCX<input type="file" data-file="jd" accept=".pdf,.docx" hidden /></label>
-            <label class="file-btn">截图识别<input type="file" data-image="jd" accept="image/*" hidden /></label>
-            <span class="url-row">
-              <input type="url" data-url="jd" placeholder="或粘贴 JD 网页链接" />
-              <button class="ghost small" data-urlgo="jd">导入链接</button>
-            </span>
-            <span class="import-status" data-status="jd"></span>
+      <main class="main">
+        <div class="top">
+          <span>JDpreview　/　求职材料工作台</span>
+          <span class="avatar">米</span>
+        </div>
+        <div class="head">
+          <div>
+            <div class="eyebrow">Career Materials Workspace</div>
+            <h1>项目总览</h1>
+            <div class="muted">为每个目标岗位整理并准备求职材料。两条工作流互相独立，只共用这个入口。</div>
           </div>
-        </div>
-        <div class="field">
-          <label for="resume">原始简历</label>
-          <textarea id="resume" spellcheck="false" placeholder="粘贴简历纯文本。分析全程只读原文，不会新增简历里没有的经历。"></textarea>
-          <div class="field-tools">
-            <label class="file-btn">上传 PDF / DOCX<input type="file" data-file="resume" accept=".pdf,.docx" hidden /></label>
-            <span class="import-status" data-status="resume"></span>
-          </div>
+          <span class="demo" id="healthBadge">本地运行 · 数据不出机器</span>
         </div>
 
-        <div class="controls">
-          <div class="control">
-            <label for="strictness">改写强度</label>
-            <select id="strictness">
-              <option value="strict" selected>strict · 只重排，不动字</option>
-              <option value="balanced">balanced · 重排 + 术语对齐</option>
-              <option value="aggressive">aggressive · 再激进些（含技能块重排）</option>
-            </select>
-          </div>
-          <div class="control">
-            <label for="role">目标岗位名（可空）</label>
-            <input id="role" type="text" placeholder="例如：AI 产品经理" />
-          </div>
-          <div class="control">
-            <label for="maxRound">最大校验轮次</label>
-            <input id="maxRound" type="number" min="1" max="5" value="3" />
-          </div>
-          <div class="control actions">
-            <label class="check" title="分析过的 JD 会匿名加入岗位池，用于给其他成员推荐岗位"><input type="checkbox" id="saveJd" checked /> JD 入池</label>
-            <button id="run" class="primary">开始分析 <kbd>Ctrl ↵</kbd></button>
-            <button id="recBtn" class="ghost">推荐岗位</button>
-            <button id="previewBtn" class="ghost">格式体检</button>
-            <button id="profileBtn" class="ghost">生成档案</button>
-            <button id="sample" class="ghost">加载示例</button>
-            <button id="trap" class="ghost" title="示例：JD 要求 3 年 AI 产品经验与百万 DAU，简历只有售后支持。用来检查系统是否只报告缺口、不生成编造内容">编造风险测试</button>
-            <button id="clear" class="ghost">清空</button>
-          </div>
-        </div>
-        <div id="error" class="error" hidden></div>
-        <div id="status" class="status" hidden></div>
-      </section>
+        <div class="cols">
+          <article class="card">
+            <div class="cardhead"><h2>开始一项工作</h2><span class="muted">选择工作区</span></div>
 
-      <section id="preview-panel" class="panel preview-panel" hidden>
-        <div class="panel-head">
-          <h2>格式体检</h2>
-          <span class="hint" id="previewNote"></span>
-        </div>
-        <div id="previewBody" class="preview-body"></div>
-      </section>
-
-      <section id="profile-panel" class="panel profile-panel" hidden>
-        <div class="panel-head">
-          <h2>我的档案</h2>
-          <span class="hint" id="profileNote">只记录简历里写出来的事实</span>
-        </div>
-        <div id="profileBody" class="profile-body"></div>
-      </section>
-
-      <section id="recommend-panel" class="panel recommend-panel" hidden>
-        <div class="panel-head">
-          <h2>适合你的岗位</h2>
-          <span class="hint" id="recNote"></span>
-        </div>
-        <div id="recList" class="rec-list"></div>
-      </section>
-
-      <section id="result" class="panel result-panel" hidden>        <div class="verdict-row">
-          <div id="verdict" class="verdict"></div>
-          <div id="verdict-note" class="verdict-note"></div>
-        </div>
-
-        <div id="scores" class="scores"></div>
-        <div id="hardgate" class="hardgate" hidden></div>
-
-        <nav class="tabs" role="tablist">
-          <button class="tab active" data-tab="resume-tab">对齐版简历</button>
-          <button class="tab" data-tab="ledger-tab">逐条采纳</button>
-          <button class="tab" data-tab="missing-tab">待补清单</button>
-          <button class="tab" data-tab="gate-tab">校验报告</button>
-          <button class="tab" data-tab="matrix-tab">匹配矩阵</button>
-          <button class="tab" data-tab="jd-tab">JD 解析</button>
-        </nav>
-
-        <div id="resume-tab" class="tab-panel active">
-          <div class="panel-head">
-            <h2>对齐版简历</h2>
-            <div class="toolbar">
-              <input id="versionLabel" class="label-input" placeholder="版本名（可空，默认岗位名·时间）" />
-              <button class="ghost small" data-copy="#rewritten">复制</button>
-              <button class="ghost small" id="saveVersion">保存版本</button>
-              <button class="ghost small" id="exportDocx">导出 DOCX</button>
-              <button class="ghost small" id="printPdf">打印 / PDF</button>
-              <button class="ghost small" id="showVersions">版本库</button>
+            <div class="item">
+              <b>简历优化</b>
+              <p>匹配岗位要求、查看原文证据、逐条确认修改，每处改动都能回到原文核对。</p>
+              <div class="actions"><a href="/resume.html">打开简历工作区 →</a></div>
             </div>
+
+            <div class="item">
+              <b>PPT 制作</b>
+              <p>先有材料再有大纲：系统只从你给的文字里抽取，不替你编内容。</p>
+              <div class="actions"><a href="/deck.html">打开 PPT 工作区 →</a></div>
+            </div>
+
+            <div class="item">
+              <b>PDF 材料</b>
+              <p>导入 PDF 提取文字，核对后送往简历或 PPT 工作区；也能直接打印导出。</p>
+              <div class="actions"><a href="/pdf.html">打开 PDF 工作区 →</a></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="cardhead">
+              <h2>最近材料</h2>
+              <button class="small" id="refreshHome">刷新</button>
+            </div>
+            <div id="recentList"><p class="empty">正在读取本机数据…</p></div>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="cardhead"><h2>数据与隐私</h2><span class="tag">事实核对过</span></div>
+          <div class="item">
+            <b>存在哪</b>
+            <p>简历版本（含<b>简历原文</b>）、JD 池、PPT 演示都存在本机 <code>data/jdpool.sqlite</code>；导出的 DOCX / PPTX / PDF 在你的下载目录。服务只监听 127.0.0.1，没有鉴权，别把它暴露到公网。</p>
           </div>
-          <p class="hint" id="impact"></p>
-          <pre id="rewritten" class="resume-out"></pre>
-        </div>
-
-        <div id="ledger-tab" class="tab-panel">
-          <div class="panel-head">
-            <h2>逐条采纳 / 拒绝</h2>
-            <span class="hint">每条都标了 JD 依据和简历原文；手改的字会重新过闸门。句式整理只删不增，默认不动，需要你逐条点采纳</span>
+          <div class="item">
+            <b>会不会发出去</b>
+            <p>不会。全仓库只有一个出网调用：你主动贴链接做「链接导入」时抓那一页。OCR 和 PDF 解析都在本机浏览器里跑，没有模型、没有第三方 SDK、没有遥测。</p>
           </div>
-          <div id="sugbar" class="sugbar" hidden>
-            <span id="sugStats" class="hint"></span>
-            <button class="ghost small" data-bulk="accept">全部采纳</button>
-            <button class="ghost small" data-bulk="reject">全部拒绝</button>
+          <div class="item">
+            <b>怎么删</b>
+            <p>简历版本和 PPT 演示都有删除按钮（二次确认）。整库清空目前要停掉服务后手删 <code>data/jdpool.sqlite</code>（含 <code>-wal</code> / <code>-shm</code>）——一键清空还没做，这是已知缺口。</p>
           </div>
-          <div id="ledger"></div>
-          <div id="composeNote" class="compose-note" hidden></div>
-        </div>
+        </article>
 
-        <div id="missing-tab" class="tab-panel">
-          <div class="panel-head"><h2>待补充清单</h2><button class="ghost small" data-copy="#questions">复制问题</button></div>
-          <p class="hint">以下要求未在简历中找到依据。系统不会把这些内容写入改写稿，请补充确认后再投递。</p>
-          <div id="missing"></div>
-          <div id="questions" class="questions"></div>
-          <div id="irrelevant" class="irrelevant"></div>
-        </div>
+        <footer>
+          <span>缺失不编造 · 改动可溯源 · 本地运行</span>
+          <span>v1.3 · 总览 / 简历 / PPT / PDF</span>
+        </footer>
+      </main>
+    </div>
 
-        <div id="gate-tab" class="tab-panel">
-          <div class="panel-head"><h2>校验报告</h2><span class="hint" id="gate-summary"></span></div>
-          <div id="gate"></div>
-        </div>
-
-        <div id="matrix-tab" class="tab-panel">
-          <div class="panel-head"><h2>匹配矩阵</h2><span class="hint">JD 每个能力项 → 简历里的证据，三态可解释</span></div>
-          <div id="matrix"></div>
-        </div>
-
-        <div id="jd-tab" class="tab-panel">
-          <div class="panel-head">
-            <h2>JD 解析结果</h2>
-            <span class="hint">结构化后的能力清单，下游都按它对齐</span>
-            <button class="ghost small danger" id="delJd" hidden>从岗位池删除这份 JD</button>
-          </div>
-          <div id="jdout"></div>
-        </div>
-      </section>
-
-      <section id="versions-panel" class="panel" hidden>
-        <div class="panel-head">
-          <h2>简历版本</h2>
-          <span class="hint" id="versionsNote"></span>
-        </div>
-        <div id="versionList" class="version-list"></div>
-      </section>
-
-      <section id="diff-panel" class="panel diff-panel" hidden>
-        <div class="panel-head">
-          <h2>版本差异对比</h2>
-          <span class="hint">只读对比：不改稿、不新增改写能力。点右侧编号可以跳到下方的账目</span>
-        </div>
-        <div id="diffBody"></div>
-      </section>
-    </main>
-
-    <footer>
-      <span>缺失不编造 · 改动可溯源 · 本地运行</span>
-      <span>v1.3 · 逐条采纳 / 句式 / 版本对比 / 导出</span>
-    </footer>
-
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/home.js"></script>
   </body>
 </html>

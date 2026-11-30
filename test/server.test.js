@@ -25,13 +25,37 @@ test('健康检查与页面可访问', async () => {
     assert.equal(health.status, 200);
     assert.equal((await health.json()).ok, true);
 
-    const page = await fetch(`${base}/`);
-    assert.equal(page.status, 200);
-    assert.match(await page.text(), /简历 × JD 对齐 Agent/);
+    // 首页是项目总览；简历工作流在 /resume.html
+    const home = await fetch(`${base}/`);
+    assert.equal(home.status, 200);
+    const homeHtml = await home.text();
+    assert.match(homeHtml, /项目总览/);
+    assert.match(homeHtml, /求职材料工作台/);
+    for (const href of ['/resume.html', '/deck.html', '/pdf.html']) {
+      assert.ok(homeHtml.includes(`href="${href}"`), `总览侧栏缺少 ${href}`);
+    }
+
+    const resume = await fetch(`${base}/resume.html`);
+    assert.equal(resume.status, 200);
+    const resumeHtml = await resume.text();
+    assert.match(resumeHtml, /简历优化/);
+    assert.match(resumeHtml, /id="jd"/);
+
+    for (const name of ['/deck.html', '/pdf.html']) {
+      const res = await fetch(`${base}${name}`);
+      assert.equal(res.status, 200, `${name} 打不开`);
+      assert.match(res.headers.get('content-type'), /text\/html/);
+    }
 
     const css = await fetch(`${base}/styles.css`);
     assert.equal(css.status, 200);
     assert.match(css.headers.get('content-type'), /text\/css/);
+
+    for (const js of ['/home.js', '/pdf.js', '/app.js', '/deck.js']) {
+      const res = await fetch(`${base}${js}`);
+      assert.equal(res.status, 200, `${js} 取不到`);
+      assert.match(res.headers.get('content-type'), /javascript/);
+    }
   });
 });
 

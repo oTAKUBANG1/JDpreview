@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF 材料 · 求职材料工作台</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▧</text></svg>" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="side">
+        <div class="logo">JD<em>preview</em></div>
+        <nav class="side-nav">
+          <a class="nav" href="/"><span>▦</span>项目总览</a>
+          <a class="nav" href="/resume.html"><span>▤</span>简历优化</a>
+          <a class="nav" href="/deck.html"><span>▣</span>PPT 制作</a>
+          <a class="nav on" href="/pdf.html"><span>▧</span>PDF 材料</a>
+        </nav>
+        <div class="privacy">
+          <b>⌑ 解析在本机</b>
+          抽取文字用的是随仓库打包的 pdf.js / tesseract，文件和文字都不发往任何服务。
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="top">
+          <span>JDpreview　/　求职材料工作台</span>
+          <span class="avatar">米</span>
+        </div>
+        <div class="head">
+          <div>
+            <div class="eyebrow">PDF Intake</div>
+            <h1>PDF 材料</h1>
+            <div class="muted">先提取，再人工核对，然后送往简历或 PPT 工作区</div>
+          </div>
+          <span class="demo">本地解析 · 文件不出机器</span>
+        </div>
+
+        <div class="cols">
+          <article class="card">
+            <div class="cardhead"><h2>导入并提取</h2><span class="muted">PDF / DOCX / 截图</span></div>
+
+            <label class="drop big" id="pdfDrop" for="pdfFile" style="display:block;cursor:pointer">
+              把 PDF 拖到这里，或点击选择文件<br /><br />
+              支持 PDF、DOCX 的文字提取；扫描件请用「截图识别」走 OCR。<br />
+              版式、表格、双栏不保留 —— 只取文字。
+            </label>
+            <input type="file" id="pdfFile" accept=".pdf,.docx" hidden />
+            <input type="file" id="pdfImage" accept="image/*" hidden />
+            <div class="row">
+              <label class="file-btn" for="pdfImage">截图识别（OCR）</label>
+              <span class="import-status" id="pdfStatus"></span>
+            </div>
+
+            <div class="item">
+              <b>提取结果（先核对再送出去）</b>
+              <p>下面是原文，可以直接改。改了再送往工作区，带走的是你核对过的版本。</p>
+              <textarea id="pdfText" placeholder="选择文件后，这里会出现提取到的文字。也可以直接把文字粘进来。"></textarea>
+            </div>
+
+            <div class="actions">
+              <button id="sendResume">送往简历优化</button>
+              <button id="sendDeck">送往 PPT 制作</button>
+              <button class="small" id="clearPdf">清空</button>
+            </div>
+            <p class="muted" id="pdfNote"></p>
+          </article>
+
+          <article class="card">
+            <div class="cardhead"><h2>导出与隐私</h2><span class="muted">按工作流</span></div>
+
+            <div class="item">
+              <b>怎么得到 PDF</b>
+              <p>简历和 PPT 都走浏览器打印：在打印对话框里选「另存为 PDF」。分页和字形由浏览器与本机字体决定，换台机器可能不一样。</p>
+            </div>
+            <div class="actions">
+              <a href="/resume.html">去简历工作区打印</a>
+              <a href="/deck.html">去 PPT 工作区打印</a>
+            </div>
+
+            <div class="item">
+              <b>文件存在哪</b>
+              <p>导出的 DOCX / PPTX / PDF 落在<b>你的浏览器下载目录</b>。本页面读不到那个目录——浏览器不给网页列出本地文件的权限，所以这里没有「历史导出文件」列表，这是能力边界，不是没做。</p>
+            </div>
+
+            <div class="item">
+              <b>本机能删什么</b>
+              <p>项目总览里的简历版本、PPT 演示都能单独删除（二次确认）。整库清空要停服务后手删 <code>data/jdpool.sqlite</code>。已经下载到磁盘的导出文件，请自己在资源管理器里删。</p>
+            </div>
+
+            <div class="item">
+              <b>首期做不到的</b>
+              <p>扫描件没有文字层，只能靠 OCR，识别率取决于图片质量；PDF 的版式、表格、双栏不还原；不做服务端排版（那要引第三方引擎，和零依赖冲突）。</p>
+            </div>
+          </article>
+        </div>
+
+        <footer>
+          <span>先提取后核对 · 不发外部服务 · 本地运行</span>
+          <span>v1.3 · PDF 导入 / 文本核对 / 送往工作区</span>
+        </footer>
+      </main>
+    </div>
+
+    <script type="module" src="/pdf.js"></script>
+  </body>
+</html>

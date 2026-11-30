@@ -568,3 +568,27 @@ fetch('/api/decks')
     if (data.total > 0) loadList();
   })
   .catch(() => {});
+
+// —— 从 PDF 材料页或总览页带过来的东西 ——
+function applyHandoff() {
+  let payload = null;
+  try {
+    payload = JSON.parse(sessionStorage.getItem('jdpreview:handoff') || 'null');
+  } catch {
+    payload = null;
+  }
+  if (payload?.to === 'deck' && payload.text) {
+    const box = $('#deckMaterial');
+    box.value = box.value.trim() ? `${box.value}\n\n${payload.text}` : payload.text;
+    setStatus('已从 PDF 材料页带入核对过的文字，点「生成大纲」试试');
+    try {
+      sessionStorage.removeItem('jdpreview:handoff');
+    } catch {
+      /* 隐私模式下删不掉也不影响 */
+    }
+  }
+  const deckParam = new URLSearchParams(location.search).get('deck');
+  if (deckParam) openDeck(Number(deckParam));
+}
+
+applyHandoff();

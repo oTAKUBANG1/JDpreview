@@ -8,26 +8,34 @@
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>◆</text></svg>" />
   </head>
   <body class="deck-page">
-    <header class="topbar">
-      <div class="brand">
-        <span class="logo">◆</span>
-        <div>
-          <h1>PPT 工作流</h1>
-          <p class="tagline">
-            材料 → 大纲 → 页面 → PPTX。大纲里的每个字都来自你给的材料，系统只做分节、压句和分页，不替你编内容
-          </p>
-        </div>
-      </div>
-      <div class="topbar-meta">
-        <nav class="workbench-nav">
-          <a class="nav-link" href="/">简历工作流</a>
-          <a class="nav-link active" href="/deck.html">PPT 工作流</a>
+    <div class="app">
+      <aside class="side">
+        <div class="logo">JD<em>preview</em></div>
+        <nav class="side-nav">
+          <a class="nav" href="/"><span>▦</span>项目总览</a>
+          <a class="nav" href="/resume.html"><span>▤</span>简历优化</a>
+          <a class="nav on" href="/deck.html"><span>▣</span>PPT 制作</a>
+          <a class="nav" href="/pdf.html"><span>▧</span>PDF 材料</a>
         </nav>
-        <span class="pill">离线运行</span>
-      </div>
-    </header>
+        <div class="privacy">
+          <b>⌑ 内容只来自材料</b>
+          大纲里的每个字都出自你粘贴或导入的材料；没有材料就不生成，系统不替你编内容。
+        </div>
+      </aside>
 
-    <main>
+      <main class="main">
+        <div class="top">
+          <span>JDpreview　/　求职材料工作台</span>
+          <span class="avatar">米</span>
+        </div>
+        <div class="head">
+          <div>
+            <div class="eyebrow">Slide Deck</div>
+            <h1>PPT 制作</h1>
+            <div class="muted">材料 → 大纲 → 页面 → PPTX。系统只做分节、压句和分页，内容一律来自你给的材料</div>
+          </div>
+          <span class="demo">本地运行 · 数据不出机器</span>
+        </div>
       <section class="panel deck-input-panel">
         <div class="field">
           <label for="deckTitle">演示标题</label>
@@ -109,13 +117,14 @@
         </div>
         <div id="deckList" class="version-list"></div>
       </section>
-    </main>
-
-    <footer>
-      <span>内容只来自材料 · 结构自动检查 · 本地运行</span>
-      <span>v1.3 · PPT 大纲 / 页面 / 质检 / PPTX</span>
-    </footer>
+        <footer>
+          <span>内容只来自材料 · 结构自动检查 · 本地运行</span>
+          <span>v1.3 · PPT 大纲 / 页面 / 质检 / PPTX</span>
+        </footer>
+      </main>
+    </div>
 
     <script type="module" src="/deck.js"></script>
   </body>
 </html>
+

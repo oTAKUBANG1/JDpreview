@@ -99,7 +99,7 @@ export function createApp(options = {}) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        return json(res, 200, { ok: true, version: '1.3.0' });
+        return json(res, 200, { ok: true, version: '1.4.0' });
       }
       if (req.method === 'GET' && url.pathname === '/api/samples') {
         return json(res, 200, {

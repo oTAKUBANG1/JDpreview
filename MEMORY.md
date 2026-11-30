@@ -2,15 +2,30 @@
 
 ## 项目：简历 × JD 对齐 Agent（D:\JDpreview）
 
-**当前状态（2026-12-01）**：v1.3.0。v1.2 的「句式整理」之上加了三件事：**T6 版本差异对比**（行级 diff + 账目归因）、**PPT 工作流首期**（材料 → 大纲 → 页面 → 质检 → PPTX）、**PDF 首期**（导入取文字 + 两种打印页）。146 用例全绿，Edge 真浏览器走查通过，python-pptx 复读导出文件通过。
+**当前状态（2026-12-01）**：v1.4.0。v1.3 的三件事（版本差异对比 / PPT 首期 / PDF 首期）之上，采纳评审给的 UI 原型做了**工作台外壳**：浅色 + 左侧栏 + 四页面（总览 / 简历 / PPT / PDF），首页从简历页变成总览。146 用例全绿，Edge 七场景走查通过。
 
-- 启动：`node src/server.js` → 简历 http://127.0.0.1:3080 · PPT http://127.0.0.1:3080/deck.html（`PORT` 可改）
+- 启动：`node src/server.js` → http://127.0.0.1:3080
+  - `/` 项目总览 · `/resume.html` 简历优化 · `/deck.html` PPT 制作 · `/pdf.html` PDF 材料
+  - 演示：`/resume.html?demo=1`（自动填示例跑一遍）
 - 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）
 - 人工验收辅助：`python scripts/verify-pptx.py <文件>`（第三方库复读，不等于真机打开）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
+- UI 设计源：`D:\project-demo\jdpreview-design\WORKBENCH-UI原型.html`（评审产出，只作参考，不入库到 JDpreview）
 - 产品边界：简历侧只做「重排 + 白名单术语对齐 + 只删不增的句式整理」，不自由重写；事实一致率一票否决；**用户手改同样过闸门**。PPT 侧**大纲只从用户材料抽取，没有材料就不生成**。
 - 下一步：D7 一键清空本机数据 → T7 DOCX 模板层 → T8 富结构导入 → T9 同义匹配 → T14 PPTX 导入（需真机验收才改口径）
 - 路线文档：`docs/PLAN-求职材料工作台.md`；范围与阶段：`docs/SCOPE-产品工作区.md`
+
+## v1.4 外壳结构（改前端先看这里）
+
+| 文件 | 职责 |
+|---|---|
+| `public/index.html` + `home.js` | 项目总览：三入口 + 最近材料（聚合 `/api/versions` 与 `/api/decks`）+ 数据与隐私 |
+| `public/resume.html` | 简历页（原 index.html 内容迁过来）；`app.js` 逻辑未改 |
+| `public/pdf.html` + `pdf.js` | PDF 导入取文字 → 核对 → 「送往简历 / PPT」 |
+| `public/styles.css` | 浅色设计系统：`--bg:#f5f7fb` `--accent:#5367e8`，230px 侧栏；业务类名全部保留 |
+| 跨页交接 | `sessionStorage['jdpreview:handoff'] = {to:'resume'\|'deck', text}`，接受方填完即删；深链 `?version=<id>` / `?deck=<id>` |
+
+「只换皮不动业务」是这次的关键：`.panel/.chip/.sug/.tab/.diff-*/.deck-*` 全部保留，只改颜色和外壳，`app.js`（1200 行）一行没改。
 
 ## v1.3 结构（改代码前先看这几处）
 
@@ -23,6 +38,7 @@
 | `public/deck.html` + `deck.js` | PPT 大纲编辑、页面预览、质检、保存、导出、打印 |
 | `public/print.html` | `?doc=resume`（A4 纵向）/ `?doc=deck`（A4 横向讲义） |
 | `scripts/verify-pptx.py` | 用 python-pptx / python-docx 独立复读导出文件 |
+| `public/app.js` + `deck.js` | 两个工作流的页面脚本；v1.4 换皮时按「保留类名」原则一行未改 |
 
 接口：`POST /api/compose`、`POST /api/export/docx`、`GET|POST /api/versions`、`GET /api/versions/:id(/docx|/diff)`、`DELETE /api/versions/:id`、`DELETE /api/jds/:id`、`POST /api/decks/outline`、`POST /api/decks/check`、`POST /api/decks/pptx`、`GET|POST /api/decks`、`GET|PUT|DELETE /api/decks/:id`、`GET /api/decks/:id/pptx`。
 
@@ -85,10 +101,16 @@ npm run review -- --since <上版 tag/commit>
 - 2026-12-01：PPT 大纲宁可报错也不生成。`outlineFromMaterial` 空材料直接 422，理由和简历闸门同源——宁可少做，不许编。截断只发生在自动抽取那一步，手写的句子原样保留（只提示太长）。
 - 2026-12-01：PDF 导出继续走浏览器打印，不引服务端排版引擎。取舍写在 `docs/SCOPE-产品工作区.md` 第六节：分页/字形的不确定性摆到界面上说清，而不是假装「点一下就和预览一样」。
 - 2026-12-01：PPT 与简历的数据表彻底分开（`decks` / `resume_versions`），跨流只通过导航层。理由：两条流的事实约束不同（一个是闸门 V1–V5，一个是「只从材料抽取」），共用存储会让约束互相污染。
+- 2026-12-01：**采纳评审的 UI 原型**（浅色 + 左侧栏 + 四页面）。做法是「只换皮不动业务」：`styles.css` 整体重写成浅色设计系统，业务类名一个没改，所以 `app.js` / `deck.js` 不用动。理由：1200 行前端状态机为了换皮去改名，风险远大于收益。
+- 2026-12-01：首页从简历页改成项目总览，简历搬到 `/resume.html`。理由：四个工作区并列时，把其中一个当首页会让人以为其它三个是附属功能。
+- 2026-12-01：**不做「大纲确认后才生成页面」**。原型里有这道门槛，但当前没有 LLM 生成环节，页面就是大纲的即时渲染，加确认步骤是假动作。等真接了生成服务再补。
+- 2026-12-01：**PDF 页不列「历史导出文件」**。浏览器不给网页枚举本地目录的权限，页面上直接写明这是能力边界，而不是摆一个假列表。
+- 2026-12-01：**不做「项目」聚合实体**。总览只是把两张表并排展示，跨材料引用等真需要时再建，避免现在就引入一层空壳模型。
 
 ## 发布状态（2026-12-01）
 
 - v1.3.0 本地已提交 4 个 commit：`788e0c8` 功能 → `0957d95`/`5888217` 审查包工具修两遍 → `13a76f9` 审查包。
+- v1.4.0：采纳评审 UI 原型做的工作台外壳（四页 + 左侧栏 + 浅色），在 v1.3.0 之上叠加。
 - 远端：**尚未推送**，等用户点头（推之前的规矩：测试全绿 + 审查包已出）。
-- 审查包：`reviews/v1.3.0-5888217.md`（152KB 全文）与 `.compact.md`（5.4KB，粘给审查方用）。
+- 审查包：`reviews/v1.3.0-5888217.md`（152KB 全文）与 `.compact.md`（5.4KB，粘给审查方用）；v1.4.0 的包等这次收尾后重出。
 - 验收口径见 `docs/SCOPE-产品工作区.md` 第六节：A 类 146/146；B 类已跑；C 类「python-pptx 复读」已做，**真机 PowerPoint/WPS 打开、另存 PDF 看分页仍未做**。
