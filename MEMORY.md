@@ -2,24 +2,42 @@
 
 ## 项目：简历 × JD 对齐 Agent（D:\JDpreview）
 
-**当前状态（2026-11-05）**：v0.1.0 可用。离线规则版 MVP 跑通，30 用例全绿，界面逐 tab 截图核验过。
+**当前状态（2026-11-30）**：v1.1.0。在 v1.0 规则引擎上加完「逐条采纳 + 版本库 + DOCX/PDF 导出」，99 用例全绿，浏览器 UI 走查通过。
 
-- 启动：`node src/server.js` → http://127.0.0.1:3080
+- 启动：`node src/server.js` → http://127.0.0.1:3080（`PORT` 可改）
 - 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
-- 产品边界：改写只重排 + 白名单术语对齐，不自由重写；事实一致率一票否决
-- 下一步（P1）：接 OpenAI 兼容 LLM，规则引擎转为闸门；词库扩到细分行业
+- 产品边界：改写只重排 + 白名单术语对齐，不自由重写；事实一致率一票否决；**用户手改同样过闸门**
+- 下一步：DOCX 富结构导入（保留排版）→ 模板层 → PPTX（大纲确认后生成，再做既有文件修改）
+
+## v1.1 结构（改代码前先看这几处）
+
+| 文件 | 职责 |
+|---|---|
+| `src/engine/rewrite.js` | 输出 `layout`（块/行，带稳定 id `L<原行号>`）+ `suggestions`（term/order 两类）+ `fact_ledger` |
+| `src/engine/compose.js` | `composeFromLayout` / `rebuildLedger` / `applyDecisions`：按 decisions 重拼，拒绝=回原文，手改=记 manual 账 |
+| `src/store.js` | `jds` 表 + `resume_versions` 表（存 resume_text/rewritten_text/decisions/gate/ledger） |
+| `src/export/zip.js` + `docx.js` | 自写 zip（deflate + 中央目录）+ 最小 OOXML（document/styles/rels/core） |
+| `public/print.html` | A4 打印版式，`@page` + `break-inside: avoid`，浏览器另存 PDF |
+| `public/app.js` | decisions 状态机（term/order/overrides）、`recompose` 调 `/api/compose`、版本库面板 |
+
+接口：`POST /api/compose`、`POST /api/export/docx`、`GET|POST /api/versions`、`GET /api/versions/:id`、`GET /api/versions/:id/docx`、`DELETE /api/versions/:id`、`DELETE /api/jds/:id`。
 
 ## 坑（别再踩）
 
 1. **工作区权限**：`D:\JDpreview` 曾因缺 WRITE_OWNER 导致任何 pwsh 命令都报 `SetNamedSecurityInfoW (Win32 5): grantWrite`。用 DSH 的 diagnose-windows-sandbox-acl 脚本修好后正常；报告留在 `C:\Users\PureA1m1ng\Desktop\JDpreview-acl-reports`。
 2. **测试 runner**：沙箱里 `node --test test/` 会 spawn 子进程，stdio 管道被拒（EPERM）。用 `node test/all.js` 单进程导入。
-3. **无头浏览器**：受限沙箱下 Chrome/Edge 起不来（mojo 命名管道拒绝访问）。截图需要完全权限（当前会话是 danger-full-access，可用）。
-4. **PowerShell 发中文**：`Invoke-WebRequest -Body` 默认编码会把中文变问号，冒烟测试用 `node -e "fetch(...)"`。
-5. **改完引擎必须重启服务**：Node 不热重载，曾因此截图看到旧代码的排序 bug。
+3. **无头浏览器**：受限沙箱下 Chrome/Edge 起不来；本机 danger-full-access 下 `puppeteer-core` + msedge 可以跑（`tmp/ui-check.mjs`）。
+4. **PowerShell 发中文**：`Invoke-WebRequest -Body` 默认编码会把中文变问号；改文件也别用 `Get-Content|Set-Content`（GBK 读写会把 UTF-8 中文糟蹋成乱码），用编辑工具或 node。
+5. **改完引擎必须重启服务**：Node 不热重载；静态资源不用重启，`src/` 一定要。
+6. **layout 行 id 用原简历行号**（`L13`），不是数组下标：重排后仍能定位回原文，闸门溯源靠它。
+7. **拒绝 vs 手改的优先级**：拒绝时先清掉该行 override，否则手改文本会盖掉「拒绝」的语义。
+8. **puppeteer 新版没有 `page.waitForTimeout`**，自己写 sleep；且 `window.print()` 在自动化里会阻塞协议调用（打印页测试要 stub 掉）。
 
 ## 决策记录
 
 - 2026-11-04：用户选 B 方案（方案包 + 可运行 Web MVP）。执行排到 18:00 时间窗。
 - 2026-11-04：否掉"全量同义词替换"，只保留 14 对语义等价词，避免替换改变事实。
 - 2026-11-04：LLM 接入留到 v0.2；MVP 的差异点是"可验证"，不是"写得好看"。
+- 2026-11-30：MVP 先不接 LLM（纯规则补完闭环）；简历源格式选「DOCX 可编辑 + 浏览器打印出 PDF」，不引 puppeteer 做服务端渲染。
+- 2026-11-30：版本存 decisions 而不是只存文本——回滚靠重拼，结果可复现。

@@ -4,6 +4,10 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 import { fileToText } from './importers.js';
 
 let current = null;
+// 逐条决定：term/order 里存 'reject' 表示拒绝，缺省即采纳；overrides 存用户手改的整行文本
+let decisions = { term: {}, order: {}, overrides: {} };
+let viewing = null; // 正在查看的已保存版本（只读）
+let composeTimer = null;
 
 const esc = (s) =>
   String(s ?? '')
@@ -79,6 +83,15 @@ function scoreCard(name, value, extra = '', veto = false) {
   </div>`;
 }
 
+function renderScores(score, cov = {}) {
+  $('#scores').innerHTML = [
+    scoreCard('事实一致率', score.fact_consistency, '一票否决 · 权重 0.4', true),
+    scoreCard('JD 对齐度', score.jd_coverage, `按权重 ${cov.must_weight_addressed ?? 0}/${cov.must_weight_total ?? 0} · 权重 0.4`),
+    scoreCard('量化程度', score.quantification, '权重 0.2'),
+    scoreCard('综合', score.overall, '三项加权'),
+  ].join('');
+}
+
 function render(data) {
   const { score, conclusion, gate_json: gate, rewrite_json: rw, jd_json: jd, impact, meta } = data;
   $('#result').hidden = false;
@@ -101,27 +114,20 @@ function render(data) {
   $('#verdict-note').textContent = notes.join('；');
 
   const cov = rw.coverage_self_check || {};
-  $('#scores').innerHTML = [
-    scoreCard('事实一致率', score.fact_consistency, '一票否决 · 权重 0.4', true),
-    scoreCard('JD 对齐度', score.jd_coverage, `按权重 ${cov.must_weight_addressed ?? 0}/${cov.must_weight_total ?? 0} · 权重 0.4`),
-    scoreCard('量化程度', score.quantification, '权重 0.2'),
-    scoreCard('综合', score.overall, '三项加权'),
-  ].join('');
+  renderScores(score, cov);
 
   renderHardGate(data.hard_gate);
   renderMatrix(data.matrix);
 
-  // 对齐版简历：把 "## 标题" 标成小标题
-  const lines = String(rw.rewritten_resume || '').split('\n');
-  const html = lines
-    .map((line) => (line.startsWith('## ') ? `<span class="sec">${esc(line.slice(3))}</span>` : esc(line)))
-    .join('\n');
-  $('#rewritten').innerHTML = html || '<span class="empty">（空）</span>';
+  decisions = { term: {}, order: {}, overrides: {} };
+  viewing = null;
+  renderRewritten(rw.rewritten_resume);
+  $('#versionLabel').value = '';
   $('#impact').textContent = `关键证据前置：前 3 条命中 ${impact.evidence_rank_before} → ${impact.evidence_rank_after}；共 ${impact.changes} 处改动`;
-  $('#impact').dataset.copy = rw.rewritten_resume;
-  $('#impact').setAttribute('data-copy-target', '#rewritten');
+  $('#composeNote').hidden = true;
+  $('#delJd').hidden = !data.jd_id;
 
-  renderLedger(rw);
+  renderSuggestions(rw);
   renderMissing(rw, data.advice);
   renderGate(gate, meta);
   renderJd(jd);
@@ -150,25 +156,116 @@ function renderHardGate(hard) {
     .join('')}`;
 }
 
-function renderLedger(rw) {
-  const rows = (rw.fact_ledger || []).filter((e) => e.change_type !== 'missing');
-  if (!rows.length) {
-    $('#ledger').innerHTML = `<p class="empty">本次没有文字层面的改动。${rw.rewritten_resume ? '简历条目顺序已与目标岗位的能力权重一致，或当前强度为 strict（仅重排、不改字）。' : ''}</p>`;
-  } else {
-    $('#ledger').innerHTML = `<table>
-      <thead><tr><th>编号</th><th>对应 JD 能力项</th><th>原文 → 改写</th><th>事实依据</th><th>类型</th></tr></thead>
-      <tbody>${rows
-        .map(
-          (e) => `<tr>
-            <td class="mono">${esc(e.change_id)}</td>
-            <td>${esc(e.competency_id || '—')}</td>
-            <td>${e.change_type === 'order' ? `<span class="chip">位次调整</span><br><span class="hint">${esc(e.reason)}</span>` : `${esc(e.before)}<br><span class="hint">↓</span><br>${esc(e.after)}`}</td>
-            <td class="hint">${esc(e.source_quote || '—')}</td>
-            <td><span class="chip ${esc(e.change_type || 'explicit')}">${esc(e.change_type === 'term' ? '术语对齐' : e.change_type === 'order' ? '排序' : '改写')}</span></td>
-          </tr>`,
-        )
-        .join('')}</tbody></table>`;
+function renderRewritten(text) {
+  const lines = String(text || '').split('\n');
+  $('#rewritten').innerHTML =
+    lines
+      .map((line) => (line.startsWith('## ') ? `<span class="sec">${esc(line.slice(3))}</span>` : esc(line)))
+      .join('\n') || '<span class="empty">（空）</span>';
+}
+
+function suggestionsOf() {
+  return current?.rewrite_json?.suggestions ?? [];
+}
+
+function isRejected(s) {
+  return s.kind === 'order'
+    ? decisions.order[s.section_id] === 'reject'
+    : decisions.term[s.change_id] === 'reject';
+}
+
+function suggestionStats() {
+  const all = suggestionsOf();
+  const rejected = all.filter(isRejected).length;
+  const edited = Object.keys(decisions.overrides).length;
+  return { total: all.length, accepted: all.length - rejected, rejected, edited };
+}
+
+function renderSuggestions(rw) {
+  const all = rw.suggestions ?? [];
+  $('#sugbar').hidden = !all.length;
+  if (!all.length) {
+    $('#ledger').innerHTML = `<p class="empty">本次没有可逐条确认的文字改动${rw.rewritten_resume ? '（strict 模式只重排、不改字，或者没有命中可替换的术语）' : ''}。</p>`;
+    return;
   }
+  $('#ledger').innerHTML = all.map(cardFor).join('');
+  syncSuggestions();
+}
+
+function cardFor(s) {
+  const rejected = isRejected(s);
+  if (s.kind === 'order') {
+    return `<div class="sug ${rejected ? 'rejected' : ''}" data-sug="${esc(s.id)}">
+      <div class="sug-head">
+        <span class="chip order">排序</span>
+        <b>${esc(s.section)}</b>
+        <span class="hint">${esc(s.reason)}</span>
+        <div class="seg" data-kind="order" data-key="${esc(s.section_id)}">
+          <button data-decide="accept">采纳</button><button data-decide="reject">拒绝</button>
+        </div>
+      </div>
+      <ul class="moves">${s.moves.map((m) => `<li>前移 ${m.delta} 位 · ${esc(m.text)}</li>`).join('')}</ul>
+    </div>`;
+  }
+  const override = decisions.overrides[s.line_id];
+  const shown = typeof override === 'string' ? override : s.after;
+  return `<div class="sug ${rejected ? 'rejected' : ''}" data-sug="${esc(s.id)}">
+    <div class="sug-head">
+      <span class="chip term">术语</span>
+      <span class="sug-jd">JD 依据：${esc(s.jd_anchor.jd_quote || s.jd_anchor.competency_name || '—')}</span>
+      <div class="seg" data-kind="term" data-key="${esc(s.change_id)}">
+        <button data-decide="accept">采纳</button><button data-decide="reject">拒绝</button>
+      </div>
+    </div>
+    <div class="sug-body">
+      <div class="sug-before" title="简历原文">${esc(s.before)}</div>
+      <input class="sug-edit" data-line="${esc(s.line_id)}" data-after="${esc(s.after)}"
+             value="${esc(shown)}" ${rejected ? 'disabled' : ''} aria-label="改写后文本" />
+    </div>
+    <div class="sug-meta">原文依据：${esc(s.source_quote)} · ${esc(s.reason)}</div>
+  </div>`;
+}
+
+// 只改选中态，不重绘整个列表 —— 否则输入框会丢焦点
+function syncSuggestions() {
+  for (const seg of $$('.seg[data-kind]')) {
+    const { kind, key } = seg.dataset;
+    const rejected = kind === 'order' ? decisions.order[key] === 'reject' : decisions.term[key] === 'reject';
+    for (const btn of seg.querySelectorAll('[data-decide]')) {
+      const on = btn.dataset.decide === 'reject' ? rejected : !rejected;
+      btn.classList.toggle('on', on);
+    }
+  }
+  for (const card of $$('.sug')) {
+    const id = card.dataset.sug;
+    const sug = suggestionsOf().find((s) => s.id === id);
+    if (!sug) continue;
+    card.classList.toggle('rejected', isRejected(sug));
+    const input = card.querySelector('.sug-edit');
+    if (input) input.disabled = isRejected(sug);
+  }
+  const st = suggestionStats();
+  $('#sugStats').textContent = `共 ${st.total} 条 · 采纳 ${st.accepted} · 拒绝 ${st.rejected}${st.edited ? ` · 手改 ${st.edited}` : ''}`;
+}
+
+function renderLedgerTable(ledger) {
+  const rows = (ledger || []).filter((e) => e.source_type !== 'missing');
+  if (!rows.length) {
+    $('#ledger').innerHTML = '<p class="empty">这个版本没有文字层面的改动。</p>';
+    return;
+  }
+  $('#ledger').innerHTML = `<table>
+    <thead><tr><th>编号</th><th>类型</th><th>原文 → 改写</th><th>事实依据</th></tr></thead>
+    <tbody>${rows
+      .map(
+        (e) => `<tr>
+          <td class="mono">${esc(e.change_id)}</td>
+          <td><span class="chip ${esc(e.change_type || 'explicit')}">${esc(e.change_type === 'term' ? '术语' : e.change_type === 'order' ? '排序' : '手改')}</span></td>
+          <td>${e.change_type === 'order' ? `<span class="hint">${esc(e.reason)}</span>` : `${esc(e.before)}<br><span class="hint">↓</span><br>${esc(e.after)}`}</td>
+          <td class="hint">${esc(e.source_quote || '—')}</td>
+        </tr>`,
+      )
+      .join('')}</tbody></table>`;
 }
 
 function renderMissing(rw, advice) {
@@ -573,6 +670,230 @@ document.addEventListener('click', (e) => {
   run();
 });
 
+// —— 逐条采纳：每次改动都回服务端重拼 + 重跑闸门 ——
+function currentText() {
+  return viewing ? viewing.text : current?.rewrite_json?.rewritten_resume ?? '';
+}
+
+function currentTitle() {
+  if (viewing) return viewing.label;
+  const role = current?.jd_json?.role_summary?.title ?? '';
+  return role ? `${role} · 对齐版简历` : '对齐版简历';
+}
+
+function note(text, kind = '') {
+  const el = $('#composeNote');
+  el.hidden = !text;
+  el.textContent = text;
+  el.className = `compose-note ${kind}`;
+}
+
+async function recompose() {
+  if (!current || viewing) return;
+  const resumeText = $('#resume').value;
+  if (!resumeText.trim()) return;
+  try {
+    const res = await fetch('/api/compose', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        resume_text: resumeText,
+        jd_json: current.jd_json,
+        rewrite_json: current.rewrite_json,
+        decisions,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '重新生成失败');
+    current.rewrite_json.rewritten_resume = data.rewritten_resume;
+    current.rewrite_json.fact_ledger = data.fact_ledger;
+    current.gate_json = data.gate_json;
+    current.score = data.score;
+    renderRewritten(data.rewritten_resume);
+    renderScores(data.score, current.rewrite_json.coverage_self_check || {});
+    renderGate(data.gate_json, { rounds: 0, trace: current.meta?.trace ?? [] });
+    const fatals = (data.gate_json.violations || []).filter((v) => v.severity === 'fatal').length;
+    note(
+      `已按你的选择重新生成 · 闸门 ${data.gate_json.verdict} · 事实一致率 ${data.score.fact_consistency} · 断言 ${data.gate_json.passed_claims_count}/${data.gate_json.total_claims_count}${fatals ? ` · ${fatals} 处硬问题需处理` : ''}`,
+      fatals ? 'bad' : data.gate_json.verdict === 'PASS' ? 'ok' : 'warn',
+    );
+  } catch (err) {
+    note(err.message || '重新生成失败', 'bad');
+  }
+}
+
+function scheduleCompose() {
+  clearTimeout(composeTimer);
+  composeTimer = setTimeout(recompose, 260);
+}
+
+// —— 版本库 ——
+async function saveVersion() {
+  if (viewing) return showError('当前在查看已保存版本，先重新分析再保存。');
+  if (!current) return showError('还没有可保存的结果，请先分析。');
+  const btn = $('#saveVersion');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/versions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        label: $('#versionLabel').value.trim(),
+        jd_id: current.jd_id ?? null,
+        jd_title: current.jd_json?.role_summary?.title ?? '',
+        strictness: $('#strictness').value,
+        resume_text: $('#resume').value,
+        rewritten_text: currentText(),
+        decisions,
+        gate: current.gate_json,
+        ledger: current.rewrite_json.fact_ledger,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '保存失败');
+    note(`已保存为版本「${data.label}」`, 'ok');
+    loadVersions();
+  } catch (err) {
+    note(err.message || '保存失败', 'bad');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadVersions() {
+  try {
+    const data = await (await fetch('/api/versions')).json();
+    const panel = $('#versions-panel');
+    panel.hidden = false;
+    $('#versionsNote').textContent = `共 ${data.total} 个版本 · 存在本机 data/jdpool.sqlite`;
+    $('#versionList').innerHTML =
+      (data.items || [])
+        .map(
+          (v) => `<div class="ver-row">
+        <div class="ver-main">
+          <b>${esc(v.label)}</b>
+          <span class="hint">${esc(v.jd_title || '未关联岗位')} · ${esc(new Date(v.created_at).toLocaleString())} · ${v.chars} 字</span>
+        </div>
+        <div class="ver-actions">
+          <button class="ghost small" data-view-version="${v.id}">查看</button>
+          <button class="ghost small" data-export-version="${v.id}">导出 DOCX</button>
+          <button class="ghost small" data-print-version="${v.id}">打印 / PDF</button>
+          <button class="ghost small danger" data-del-version="${v.id}">删除</button>
+        </div>
+      </div>`,
+        )
+        .join('') || '<p class="empty">还没有保存的版本。</p>';
+    panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } catch (err) {
+    showError(`版本列表加载失败：${err.message}`);
+  }
+}
+
+async function viewVersion(id) {
+  try {
+    const data = await (await fetch(`/api/versions/${id}`)).json();
+    if (!data.ok) throw new Error(data.error || '版本不存在');
+    const v = data.version;
+    viewing = { id: v.id, label: v.label, text: v.rewritten_text, gate: v.gate, ledger: v.ledger };
+    $('#result').hidden = false;
+    renderRewritten(v.rewritten_text);
+    $('#impact').textContent = `正在查看已保存版本「${v.label}」· ${new Date(v.created_at).toLocaleString()}（只读）`;
+    $('#sugbar').hidden = true;
+    renderLedgerTable(v.ledger);
+    renderGate(v.gate || {}, { rounds: 0, trace: [] });
+    note('这是已保存版本的只读视图。想继续改，就重新粘 JD + 简历分析一次。', 'warn');
+    tab('resume-tab');
+  } catch (err) {
+    showError(err.message || '版本读取失败');
+  }
+}
+
+async function deleteVersion(id) {
+  if (!confirm('删除这个版本？删掉后本地数据库里就查不到了。')) return;
+  try {
+    const res = await fetch(`/api/versions/${id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '删除失败');
+    if (viewing?.id === id) viewing = null;
+    note('版本已删除', 'ok');
+    loadVersions();
+  } catch (err) {
+    showError(err.message || '删除失败');
+  }
+}
+
+async function printVersion(id) {
+  try {
+    const data = await (await fetch(`/api/versions/${id}`)).json();
+    if (!data.ok) throw new Error(data.error || '版本不存在');
+    openPrint({ title: data.version.label, text: data.version.rewritten_text });
+  } catch (err) {
+    showError(err.message || '打印失败');
+  }
+}
+
+// —— 导出 / 打印 ——
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportDocx() {
+  const text = currentText();
+  if (!text.trim()) return showError('没有可导出的简历内容。');
+  const title = currentTitle();
+  try {
+    const res = await fetch('/api/export/docx', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, title }),
+    });
+    if (!res.ok) throw new Error((await res.json()).error || '导出失败');
+    downloadBlob(await res.blob(), `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`);
+    note('DOCX 已开始下载（Word / WPS 可直接编辑）', 'ok');
+  } catch (err) {
+    note(err.message || '导出失败', 'bad');
+  }
+}
+
+function openPrint({ title, text }) {
+  try {
+    sessionStorage.setItem('jdpreview:print', JSON.stringify({ title, text }));
+  } catch {
+    // 隐私模式下 sessionStorage 可能不可写，退回到网址参数
+  }
+  const win = window.open('/print.html', '_blank');
+  if (!win) showError('浏览器拦截了打印窗口，请允许弹窗后重试。');
+}
+
+function printCurrent() {
+  const text = currentText();
+  if (!text.trim()) return showError('没有可打印的简历内容。');
+  openPrint({ title: currentTitle(), text });
+}
+
+async function deleteCurrentJd() {
+  const id = current?.jd_id;
+  if (!id) return;
+  if (!confirm('把这份 JD 从本机岗位池里删掉？已保存的简历版本不受影响。')) return;
+  try {
+    const res = await fetch(`/api/jds/${id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '删除失败');
+    current.jd_id = null;
+    $('#delJd').hidden = true;
+    note('这份 JD 已从岗位池删除', 'ok');
+  } catch (err) {
+    showError(err.message || '删除失败');
+  }
+}
+
 // —— 事件 ——
 $('#run').addEventListener('click', run);
 $('#recBtn').addEventListener('click', recommend);
@@ -638,3 +959,71 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') run();
 });
+
+// —— 逐条采纳/拒绝 ——
+document.addEventListener('click', (e) => {
+  const decide = e.target.closest('.seg [data-decide]');
+  if (decide) {
+    const seg = decide.closest('.seg');
+    const { kind, key } = seg.dataset;
+    if (decide.dataset.decide === 'reject') {
+      decisions[kind][key] = 'reject';
+      const card = decide.closest('.sug');
+      const input = card?.querySelector('.sug-edit');
+      if (input) {
+        // 拒绝优先于手改：把覆盖清掉，输入框回到「建议值」但禁用
+        delete decisions.overrides[input.dataset.line];
+        input.value = input.dataset.after;
+      }
+    } else {
+      delete decisions[kind][key];
+    }
+    syncSuggestions();
+    recompose();
+    return;
+  }
+
+  const bulk = e.target.closest('[data-bulk]');
+  if (bulk) {
+    const all = suggestionsOf();
+    decisions = { term: {}, order: {}, overrides: {} };
+    if (bulk.dataset.bulk === 'reject') {
+      for (const s of all) {
+        if (s.kind === 'order') decisions.order[s.section_id] = 'reject';
+        else decisions.term[s.change_id] = 'reject';
+      }
+    }
+    renderSuggestions(current.rewrite_json);
+    recompose();
+    return;
+  }
+
+  const view = e.target.closest('[data-view-version]');
+  if (view) return viewVersion(Number(view.dataset.viewVersion));
+  const exp = e.target.closest('[data-export-version]');
+  if (exp) {
+    window.location.href = `/api/versions/${Number(exp.dataset.exportVersion)}/docx`;
+    return;
+  }
+  const pr = e.target.closest('[data-print-version]');
+  if (pr) return printVersion(Number(pr.dataset.printVersion));
+  const del = e.target.closest('[data-del-version]');
+  if (del) return deleteVersion(Number(del.dataset.delVersion));
+});
+
+document.addEventListener('input', (e) => {
+  if (!e.target.matches('.sug-edit')) return;
+  const line = e.target.dataset.line;
+  const after = e.target.dataset.after;
+  const value = e.target.value;
+  if (!value.trim() || value.trim() === after.trim()) delete decisions.overrides[line];
+  else decisions.overrides[line] = value;
+  syncSuggestions();
+  scheduleCompose();
+});
+
+$('#saveVersion').addEventListener('click', saveVersion);
+$('#exportDocx').addEventListener('click', exportDocx);
+$('#printPdf').addEventListener('click', printCurrent);
+$('#showVersions').addEventListener('click', loadVersions);
+$('#delJd').addEventListener('click', deleteCurrentJd);

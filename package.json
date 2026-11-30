@@ -1,6 +1,6 @@
 {
   "name": "jdpreview",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "简历 × JD 对齐 Agent（离线规则版 MVP）",

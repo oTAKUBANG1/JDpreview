@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.1.0] - 2026-11-30 · 逐条采纳 + 版本 + 导出
+
+把「一整段改写稿」拆成可逐条确认的建议，并把结果落成可回滚版本、可导出文件。
+
+### Added
+- **逐条采纳 / 拒绝**：`src/engine/compose.js`。每条术语替换、每个区块重排都是一条带 id 的建议，前端可单独采纳/拒绝；拒绝即回原文，拼装由 layout 决定，不做字符串替换，所以不会互相糊掉。
+- **手改 + 闸门复检**：`POST /api/compose` 用你的选择重拼简历并重跑 V1–V5；手写的字同样过闸门（新数字、越权升格、凭空实体一律 `BLOCK`），账目里记为 `manual` 改动。
+- **简历版本库**：`resume_versions` 表 + `src/store.js` 的 `saveVersion/listVersions/getVersion/deleteVersion`；保存内容含逐条决定、闸门结果、Fact Ledger，可查看/导出/删除。
+- **DOCX 导出**：`src/export/zip.js`（自写 zip）+ `src/export/docx.js`（最小 OOXML），零依赖；`POST /api/export/docx` 导当前稿，`GET /api/versions/:id/docx` 导已存版本。
+- **打印 / PDF**：`public/print.html`，A4 + 条目不跨页 + 标题不孤行；浏览器「另存为 PDF」即最终投递版。
+- **数据保护**：`DELETE /api/jds/:id` 删除岗位池记录，`DELETE /api/versions/:id` 删除简历版本；前端各有入口。
+
+### Changed
+- `rewrite.js` 现在返回 `layout` 与 `suggestions`，`fact_ledger` 的术语/排序条目补 `section_id` / `line_id`（便于逐条定位）。默认全采纳时输出与 1.0.0 逐字相同。
+- 结果页「改动与证据」tab 改为「逐条采纳」，带计数、全部采纳/全部拒绝、行内编辑。
+
+### Fixed
+- 「对齐版简历」的拼装改为单一来源（layout），修复了同名区块在旧 `composeResume` 里会互相覆盖的隐患。
+
 ## [1.0.0] - 2026-11-05 · 封版
 
 功能冻结。这是练手项目的收尾版本，后续只修 bug，不再加功能。

@@ -13,3 +13,5 @@ import './preview.test.js';
 import './gate.test.js';
 import './pipeline.test.js';
 import './server.test.js';
+import './compose.test.js';
+import './export.test.js';

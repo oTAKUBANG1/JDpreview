@@ -1,9 +1,13 @@
 // ③ 对齐改写：只做两类动作 —— 条目重排、语义等价术语对齐。
 // 这两类动作都不产生新事实，所以改写稿的事实一致率可以被机器验证。
 // 明确不做：自由重写句子、删减内容、补 STAR、加量化数字（这些留给 v0.2 的 LLM 模式，且必须过闸门）。
+//
+// v1.1：输出从「一整段文本」变成「layout（可寻址的块/行）+ suggestions（逐条建议）」，
+// 前端因此可以逐条采纳/拒绝/改字；默认全采纳时 compose 出来的文本与 v1.0 完全一致。
 
 import { parseResume, collectEvidence, lineRelevance } from './match.js';
 import { clip, hasNumber } from './utils.js';
+import { composeFromLayout } from './compose.js';
 
 // 只收「可以逐字替换且不改变事实」的近义词对，宁缺毋滥
 const SAFE_ALIGN = new Map([
@@ -39,22 +43,6 @@ function alignTerm(line, targets) {
   return null;
 }
 
-function composeResume(resume, reorderSet, aggressive) {
-  const out = [];
-  if (resume.header.length) {
-    out.push(...resume.header.map((l) => l.text));
-  }
-  for (const section of resume.sections) {
-    out.push('');
-    out.push(`## ${section.rawTitle.replace(/^#+\s*/, '').replace(/[:：]\s*$/, '')}`);
-    const canReorder =
-      REORDER_SECTIONS.test(section.title) || (aggressive && AGGRESSIVE_SECTIONS.test(section.title));
-    const lines = canReorder ? reorderSet.get(section.title) ?? section.lines : section.lines;
-    for (const line of lines) out.push(`${line.bullet ? '- ' : ''}${line.text}`);
-  }
-  return out.join('\n').trim();
-}
-
 // 只在「连续的项目符号段落」内部重排；公司名/时间这类标题行永远钉在原位，
 // 否则会出现「职位标题被排到项目条目下面」的荒谬结果。
 function reorderRuns(lines) {
@@ -77,6 +65,68 @@ function reorderRuns(lines) {
   return out;
 }
 
+/**
+ * 逐条建议：前端只认这份数组，不直接读 fact_ledger。
+ * - kind=term：某一行的一句改写，可单独采纳/拒绝/编辑
+ * - kind=order：某个区块内的条目重排，整块一个开关（拆成单条会互相打架）
+ */
+function buildSuggestions(layout, fact_ledger, jd_json) {
+  const competencies = jd_json.core_competencies ?? [];
+  const compById = new Map(competencies.map((c) => [c.id, c]));
+  const termEntries = new Map(
+    fact_ledger.filter((e) => e.change_type === 'term').map((e) => [e.change_id, e]),
+  );
+  const suggestions = [];
+  for (const sec of layout.sections) {
+    for (const line of sec.lines) {
+      if (!line.change_id) continue;
+      const entry = termEntries.get(line.change_id);
+      if (!entry) continue;
+      const comp = compById.get(entry.competency_id);
+      suggestions.push({
+        id: entry.change_id,
+        kind: 'term',
+        change_id: entry.change_id,
+        section_id: sec.id,
+        section: sec.title,
+        line_id: line.id,
+        before: line.text,
+        after: line.after,
+        jd_anchor: {
+          competency_id: entry.competency_id || '',
+          competency_name: comp?.name ?? '',
+          jd_quote: comp?.jd_quote ?? '',
+          level: comp?.level ?? '',
+        },
+        source_quote: entry.source_quote ?? '',
+        reason: entry.reason ?? '',
+      });
+    }
+    if (sec.final_order.join() === sec.original_order.join()) continue;
+    const posBefore = new Map(sec.original_order.map((id, i) => [id, i]));
+    const byId = new Map(sec.lines.map((l) => [l.id, l]));
+    const moves = sec.final_order
+      .map((id, i) => {
+        const from = posBefore.get(id);
+        const line = byId.get(id);
+        return line ? { line_id: id, text: line.text, from, to: i, delta: from - i } : null;
+      })
+      .filter((m) => m && m.delta > 0);
+    if (!moves.length) continue;
+    suggestions.push({
+      id: `order:${sec.id}`,
+      kind: 'order',
+      section_id: sec.id,
+      section: sec.title,
+      moves,
+      before_order: sec.original_order,
+      after_order: sec.final_order,
+      reason: `按 JD 权重把命中能力项的条目前移：${moves.map((m) => `+${m.delta} 位`).join('、')}`,
+    });
+  }
+  return suggestions;
+}
+
 export function rewriteResume({ jd_json, resume_text, strictness = 'strict', revise_instructions = [] }) {
   const resume = parseResume(resume_text);
   const competencies = jd_json.core_competencies ?? [];
@@ -89,8 +139,9 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
   const orderMoves = [];
   const aligned = new Map(); // section title -> lines（替换后的文本）
   const targets = mustComps.map((c) => c.name);
+  const layoutSections = [];
 
-  for (const section of resume.sections) {
+  resume.sections.forEach((section, sectionIndex) => {
     const scored = section.lines.map((line) => ({
       ...line,
       ...lineRelevance(line.text, competencies),
@@ -111,6 +162,7 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
             from: old,
             to: i,
             section: section.title,
+            section_id: `S${sectionIndex}`,
             delta: old - i,
           });
         }
@@ -119,17 +171,23 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
 
     const finalLines = [];
     for (const line of sorted) {
-      let text = line.text;
+      // 原文必须原样留在 text 里：拒绝采纳时就是靠它回退，闸门也靠它做溯源比对
+      const before = line.text;
+      let text = before;
+      let changeId = null;
       if (allowTermAlign) {
         const change = alignTerm(text, targets);
         if (change) {
+          changeId = `C${String(fact_ledger.length + 1).padStart(2, '0')}`;
           fact_ledger.push({
-            change_id: `C${String(fact_ledger.length + 1).padStart(2, '0')}`,
+            change_id: changeId,
             change_type: 'term',
             competency_id: mustComps.find((c) => c.name === change.canonical)?.id ?? '',
-            before: text,
+            section_id: `S${sectionIndex}`,
+            line_id: `L${line.index}`,
+            before,
             after: change.after,
-            source_quote: text,
+            source_quote: before,
             source_type: 'explicit',
             confidence: 1,
             reason: `术语对齐：「${change.alias}」与 JD 用语「${change.canonical}」语义等价，逐字替换不改变事实`,
@@ -137,10 +195,32 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
           text = change.after;
         }
       }
-      finalLines.push({ ...line, text });
+      finalLines.push({ ...line, text: before, after: text, change_id: changeId });
     }
     aligned.set(section.title, finalLines);
-  }
+
+    layoutSections.push({
+      id: `S${sectionIndex}`,
+      title: section.title,
+      rawTitle: section.rawTitle.replace(/^#+\s*/, '').replace(/[:：]\s*$/, ''),
+      reorderable: canReorder,
+      can_term_align: allowTermAlign,
+      lines: finalLines.map((l) => ({
+        id: `L${l.index}`,
+        text: l.text,
+        after: l.after,
+        bullet: Boolean(l.bullet),
+        change_id: l.change_id,
+      })),
+      original_order: section.lines.map((l) => `L${l.index}`),
+      final_order: finalLines.map((l) => `L${l.index}`),
+    });
+  });
+
+  const layout = {
+    header: resume.header.map((l) => ({ id: `L${l.index}`, text: l.text })),
+    sections: layoutSections,
+  };
 
   // 位次变化入账：before/after 文本相同，source_type=explicit，仅描述位置
   for (const move of orderMoves.slice(0, 10)) {
@@ -148,6 +228,8 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
       change_id: `C${String(fact_ledger.length + 1).padStart(2, '0')}`,
       change_type: 'order',
       competency_id: competencies.find((c) => c.name === move.line.names[0])?.id ?? '',
+      section_id: move.section_id,
+      line_id: `L${move.line.index}`,
       before: move.line.text,
       after: move.line.text,
       source_quote: move.line.text,
@@ -156,8 +238,6 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
       reason: `位次前移 ${move.delta} 位（${move.section}）：命中 ${move.line.names.join('、')}，与 JD 权重更高的能力项直接相关`,
     });
   }
-
-  const rewritten_resume = composeResume(resume, aligned, aggressive);
 
   // —— 缺失项：JD 要、简历找不到依据 ——
   const missing_items = [];
@@ -227,7 +307,9 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
     .reduce((sum, c) => sum + (c.weight ?? 1), 0);
 
   return {
-    rewritten_resume,
+    rewritten_resume: composeFromLayout(layout),
+    layout,
+    suggestions: buildSuggestions(layout, fact_ledger, jd_json),
     fact_ledger,
     missing_items,
     questions_for_user: [...new Set(questions_for_user)],

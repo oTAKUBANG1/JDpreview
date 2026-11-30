@@ -485,3 +485,58 @@ footer {
   footer { padding: 14px; flex-direction: column; gap: 4px; }
 }
 
+
+/* —— 逐条采纳 / 版本库 / 导出（v1.1） —— */
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.label-input {
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+  border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; min-width: 200px;
+}
+.label-input::placeholder { color: var(--dim); }
+button.danger { color: var(--bad); border-color: rgba(242, 109, 109, 0.35); }
+.sugbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.sugbar .hint { margin-right: auto; }
+.sug {
+  border: 1px solid var(--line); background: var(--panel-2); border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 10px;
+}
+.sug.rejected { opacity: 0.55; }
+.sug-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sug-head b { font-weight: 600; }
+.sug-jd { color: var(--muted); font-size: 13px; }
+.seg { margin-left: auto; display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.seg button { background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 12px; padding: 4px 12px; cursor: pointer; }
+.seg button.on { background: rgba(79, 209, 197, 0.16); color: var(--accent); }
+.seg button[data-decide="reject"].on { background: rgba(242, 109, 109, 0.16); color: var(--bad); }
+.sug-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; margin-top: 10px; }
+.sug-before {
+  color: var(--muted); font-size: 13px; padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.02); border-radius: 8px; border: 1px dashed var(--line);
+}
+.sug-edit {
+  width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  color: var(--text); padding: 8px 10px; font: inherit; font-size: 13px;
+}
+.sug-edit:focus { outline: 1px solid var(--accent); }
+.sug-edit:disabled { color: var(--dim); }
+.sug-meta { margin-top: 8px; color: var(--dim); font-size: 12px; }
+.moves { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.compose-note {
+  margin-top: 12px; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid var(--line); color: var(--muted); font-size: 13px;
+}
+.compose-note.ok { border-color: rgba(69, 212, 131, 0.35); color: var(--good); }
+.compose-note.warn { border-color: rgba(240, 180, 41, 0.35); color: var(--warn); }
+.compose-note.bad { border-color: rgba(242, 109, 109, 0.35); color: var(--bad); }
+.version-list { display: flex; flex-direction: column; gap: 8px; }
+.ver-row {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  border: 1px solid var(--line); background: var(--panel-2); border-radius: 10px;
+  padding: 10px 12px; flex-wrap: wrap;
+}
+.ver-main { display: flex; flex-direction: column; min-width: 0; }
+.ver-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .sug-body { grid-template-columns: 1fr; }
+  .seg { margin-left: 0; }
+}

@@ -6,6 +6,9 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './engine/pipeline.js';
+import { gate } from './engine/gate.js';
+import { applyDecisions } from './engine/compose.js';
+import { buildDocx } from './export/docx.js';
 import { fetchPage } from './fetcher.js';
 import { openStore } from './store.js';
 import { recommendJobs } from './recommend.js';
@@ -38,6 +41,21 @@ function json(res, status, payload) {
   });
   res.end(body);
 }
+
+// 导出文件：中文文件名走 filename*，不然 Windows 上下载会变成乱码
+function attachment(res, buf, filename, mime) {
+  const ascii = filename.replace(/[^\x20-\x7e]/g, '_');
+  res.writeHead(200, {
+    'content-type': mime,
+    'content-length': buf.length,
+    'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    'cache-control': 'no-store',
+  });
+  res.end(buf);
+}
+
+const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 async function readBody(req) {
   let size = 0;
@@ -78,7 +96,7 @@ export function createApp(options = {}) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        return json(res, 200, { ok: true, version: '1.0.0' });
+        return json(res, 200, { ok: true, version: '1.1.0' });
       }
       if (req.method === 'GET' && url.pathname === '/api/samples') {
         return json(res, 200, {
@@ -149,6 +167,90 @@ export function createApp(options = {}) {
         }
         return json(res, result.ok ? 200 : 422, { ...result, elapsed_ms: Date.now() - started });
       }
+
+      // —— 逐条采纳/拒绝/改字之后重新拼装，并再跑一遍闸门 ——
+      // 重点：这里的闸门用的仍是「原简历」，所以手改出来的新事实一样会被拦。
+      if (req.method === 'POST' && url.pathname === '/api/compose') {
+        const body = await readBody(req);
+        const resumeText = String(body.resume_text ?? '');
+        const jdJson = body.jd_json ?? null;
+        const rewriteJson = body.rewrite_json ?? null;
+        if (!resumeText.trim() || !jdJson || !rewriteJson) {
+          return json(res, 422, { ok: false, error: '缺少简历原文、JD 解析或改写结果' });
+        }
+        const applied = applyDecisions({
+          resume_text: resumeText,
+          jd_json: jdJson,
+          rewrite_json: rewriteJson,
+          decisions: body.decisions ?? {},
+        });
+        const gateJson = gate({
+          resume_text: resumeText,
+          jd_json: jdJson,
+          rewrite_json: { ...rewriteJson, ...applied },
+        });
+        return json(res, 200, { ok: true, ...applied, gate_json: gateJson, score: gateJson.score });
+      }
+
+      // —— 导出 DOCX（未保存也能导） ——
+      if (req.method === 'POST' && url.pathname === '/api/export/docx') {
+        const body = await readBody(req);
+        const text = String(body.text ?? '');
+        if (!text.trim()) return json(res, 422, { ok: false, error: '没有可导出的简历内容' });
+        const title = String(body.title ?? '对齐版简历');
+        const buf = buildDocx({ text, title });
+        return attachment(res, buf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
+      }
+
+      // —— 简历版本库（保存 / 列出 / 读取 / 导出 / 删除） ——
+      if (req.method === 'GET' && url.pathname === '/api/versions') {
+        return json(res, 200, {
+          ok: true,
+          total: store.countVersions(),
+          items: store.listVersions({ limit: 50 }),
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/versions') {
+        const body = await readBody(req);
+        const rewritten = String(body.rewritten_text ?? '');
+        if (!rewritten.trim()) return json(res, 422, { ok: false, error: '没有可保存的简历内容' });
+        const saved = store.saveVersion({
+          label: String(body.label ?? ''),
+          jdId: body.jd_id ?? null,
+          jdTitle: String(body.jd_title ?? ''),
+          strictness: String(body.strictness ?? 'balanced'),
+          resumeText: String(body.resume_text ?? ''),
+          rewrittenText: rewritten,
+          decisions: body.decisions ?? {},
+          gate: body.gate ?? {},
+          ledger: body.ledger ?? [],
+        });
+        return json(res, 200, { ok: true, ...saved });
+      }
+      const versionMatch = url.pathname.match(/^\/api\/versions\/(\d+)(\/docx)?$/);
+      if (versionMatch) {
+        const id = Number(versionMatch[1]);
+        const row = store.getVersion(id);
+        if (!row) return json(res, 404, { ok: false, error: '版本不存在' });
+        if (req.method === 'GET' && versionMatch[2]) {
+          const buf = buildDocx({ text: row.rewritten_text, title: row.label });
+          return attachment(res, buf, `${row.label.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
+        }
+        if (req.method === 'GET') return json(res, 200, { ok: true, version: row });
+        if (req.method === 'DELETE') {
+          store.deleteVersion(id);
+          return json(res, 200, { ok: true, deleted: id });
+        }
+      }
+
+      // —— 数据保护：删除岗位池里的一条 JD ——
+      const jdMatch = url.pathname.match(/^\/api\/jds\/(\d+)$/);
+      if (jdMatch && req.method === 'DELETE') {
+        const id = Number(jdMatch[1]);
+        const ok = store.deleteJd(id);
+        return json(res, ok ? 200 : 404, ok ? { ok: true, deleted: id } : { ok: false, error: '记录不存在' });
+      }
+
       if (req.method === 'GET' || req.method === 'HEAD') {
         return serveStatic(res, url.pathname);
       }

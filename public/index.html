@@ -112,7 +112,7 @@
 
         <nav class="tabs" role="tablist">
           <button class="tab active" data-tab="resume-tab">对齐版简历</button>
-          <button class="tab" data-tab="ledger-tab">改动与证据</button>
+          <button class="tab" data-tab="ledger-tab">逐条采纳</button>
           <button class="tab" data-tab="missing-tab">待补清单</button>
           <button class="tab" data-tab="gate-tab">校验报告</button>
           <button class="tab" data-tab="matrix-tab">匹配矩阵</button>
@@ -122,15 +122,31 @@
         <div id="resume-tab" class="tab-panel active">
           <div class="panel-head">
             <h2>对齐版简历</h2>
-            <button class="ghost small" data-copy="#rewritten">复制</button>
+            <div class="toolbar">
+              <input id="versionLabel" class="label-input" placeholder="版本名（可空，默认岗位名·时间）" />
+              <button class="ghost small" data-copy="#rewritten">复制</button>
+              <button class="ghost small" id="saveVersion">保存版本</button>
+              <button class="ghost small" id="exportDocx">导出 DOCX</button>
+              <button class="ghost small" id="printPdf">打印 / PDF</button>
+              <button class="ghost small" id="showVersions">版本库</button>
+            </div>
           </div>
           <p class="hint" id="impact"></p>
           <pre id="rewritten" class="resume-out"></pre>
         </div>
 
         <div id="ledger-tab" class="tab-panel">
-          <div class="panel-head"><h2>逐条改动说明</h2><span class="hint">事实依据全部来自左侧原简历</span></div>
+          <div class="panel-head">
+            <h2>逐条采纳 / 拒绝</h2>
+            <span class="hint">每条都标了 JD 依据和简历原文；手改的字会重新过闸门</span>
+          </div>
+          <div id="sugbar" class="sugbar" hidden>
+            <span id="sugStats" class="hint"></span>
+            <button class="ghost small" data-bulk="accept">全部采纳</button>
+            <button class="ghost small" data-bulk="reject">全部拒绝</button>
+          </div>
           <div id="ledger"></div>
+          <div id="composeNote" class="compose-note" hidden></div>
         </div>
 
         <div id="missing-tab" class="tab-panel">
@@ -152,15 +168,27 @@
         </div>
 
         <div id="jd-tab" class="tab-panel">
-          <div class="panel-head"><h2>JD 解析结果</h2><span class="hint">结构化后的能力清单，下游都按它对齐</span></div>
+          <div class="panel-head">
+            <h2>JD 解析结果</h2>
+            <span class="hint">结构化后的能力清单，下游都按它对齐</span>
+            <button class="ghost small danger" id="delJd" hidden>从岗位池删除这份 JD</button>
+          </div>
           <div id="jdout"></div>
         </div>
+      </section>
+
+      <section id="versions-panel" class="panel" hidden>
+        <div class="panel-head">
+          <h2>简历版本</h2>
+          <span class="hint" id="versionsNote"></span>
+        </div>
+        <div id="versionList" class="version-list"></div>
       </section>
     </main>
 
     <footer>
       <span>缺失不编造 · 改动可溯源 · 本地运行</span>
-      <span>v0.1 · 规则引擎</span>
+      <span>v1.1 · 逐条采纳 / 版本 / 导出</span>
     </footer>
 
     <script type="module" src="/app.js"></script>

@@ -1,0 +1,116 @@
+// 按「逐条决定」重新拼装简历，并重建 Fact Ledger。
+// 关键：拼装结果永远由 layout 决定，不靠字符串替换，所以拒绝一条 = 那一行回到原文，
+// 不会出现「回退之后其他改动跟着糊掉」的问题。
+//
+// decisions 形状：
+//   { term: { C01: 'accept' | 'reject' }, order: { S0: 'accept' | 'reject' }, overrides: { L14: '你手改后的整行文本' } }
+// 缺省（没写）一律视为 accept，这样不传 decisions 时与 v1.0 输出一致。
+
+function pick(line, decisions) {
+  const override = decisions.overrides?.[line.id];
+  const text = typeof override === 'string' ? override.trim() : '';
+  if (text) return text;
+  if (!line.change_id) return line.text;
+  const verdict = decisions.term?.[line.change_id];
+  if (verdict === 'reject') return line.text;
+  return line.after || line.text;
+}
+
+/** 纯文本拼装：header → 每个区块「## 标题 + 条目」 */
+export function composeFromLayout(layout, decisions = {}) {
+  const out = [];
+  const header = layout.header ?? [];
+  if (header.length) out.push(...header.map((l) => l.text));
+
+  for (const sec of layout.sections ?? []) {
+    out.push('');
+    out.push(`## ${sec.rawTitle}`);
+    const byId = new Map(sec.lines.map((l) => [l.id, l]));
+    const rejected = decisions.order?.[sec.id] === 'reject';
+    const order = rejected ? sec.original_order : sec.final_order;
+    for (const id of order) {
+      const line = byId.get(id);
+      if (!line) continue;
+      out.push(`${line.bullet ? '- ' : ''}${pick(line, decisions)}`);
+    }
+  }
+  return out.join('\n').trim();
+}
+
+/**
+ * 重建 Ledger：只留「真的出现在新稿里」的改动。
+ * - 被拒绝的术语替换 → 不入账
+ * - 被手改的行 → 记成一条 manual 改动（before=原文，after=你写的），交给闸门按同样规则复检
+ * - 被拒绝的重排 → 该区块的 order 账目不入账
+ */
+export function rebuildLedger(rewrite_json, decisions = {}) {
+  const layout = rewrite_json.layout;
+  const originalLedger = rewrite_json.fact_ledger ?? [];
+  const termById = new Map(
+    originalLedger.filter((e) => e.change_type === 'term').map((e) => [e.change_id, e]),
+  );
+  const orderBySection = new Map();
+  for (const entry of originalLedger.filter((e) => e.change_type === 'order')) {
+    // 老数据没有 section_id，就退回「不入账」而不是猜区块（猜错会把改动算到别人头上）
+    const key = entry.section_id ?? null;
+    if (!key) continue;
+    if (!orderBySection.has(key)) orderBySection.set(key, []);
+    orderBySection.get(key).push(entry);
+  }
+  const ledger = [];
+  let manualSeq = 0;
+  for (const sec of layout.sections ?? []) {
+    const rejected = decisions.order?.[sec.id] === 'reject';
+    if (!rejected) {
+      for (const entry of orderBySection.get(sec.id) ?? []) ledger.push(entry);
+    }
+    for (const line of sec.lines) {
+      const override = decisions.overrides?.[line.id];
+      const text = typeof override === 'string' ? override.trim() : '';
+      if (text && text !== line.text) {
+        manualSeq += 1;
+        ledger.push({
+          change_id: `M${String(manualSeq).padStart(2, '0')}`,
+          change_type: 'manual',
+          competency_id: '',
+          section_id: sec.id,
+          line_id: line.id,
+          before: line.text,
+          after: text,
+          source_quote: line.text,
+          source_type: 'explicit',
+          confidence: 1,
+          reason: '你手动改写的措辞（提交前同样按闸门规则复检：不得新增数字/实体/强动词）',
+        });
+        continue;
+      }
+      if (!line.change_id) continue;
+      if (decisions.term?.[line.change_id] === 'reject') continue;
+      const entry = termById.get(line.change_id);
+      if (entry) ledger.push(entry);
+    }
+  }
+  // 缺失项占位始终保留（V5 靠 missing_items，这里只是保持账目完整）
+  for (const entry of originalLedger.filter((e) => e.source_type === 'missing')) ledger.push(entry);
+
+  // 账目按原顺序排一下，读起来不乱：先原顺序的术语/重排，再 manual，再 missing
+  const rank = (e) => (e.source_type === 'missing' ? 3 : e.change_type === 'manual' ? 2 : 1);
+  ledger.sort((a, b) => rank(a) - rank(b));
+  return ledger;
+}
+
+export function applyDecisions({ resume_text, jd_json, rewrite_json, decisions = {} }) {
+  if (!rewrite_json?.layout) {
+    // 兼容：没 layout 的旧结果，原样返回
+    return {
+      rewritten_resume: rewrite_json?.rewritten_resume ?? '',
+      fact_ledger: rewrite_json?.fact_ledger ?? [],
+      decisions_applied: false,
+    };
+  }
+  return {
+    rewritten_resume: composeFromLayout(rewrite_json.layout, decisions),
+    fact_ledger: rebuildLedger(rewrite_json, decisions),
+    decisions_applied: true,
+  };
+}

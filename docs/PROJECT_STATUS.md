@@ -9,9 +9,9 @@
 | 产品 | 简历 × JD 对齐 Agent（离线规则版 MVP） |
 | 形态 | 本地 Web：Node 零依赖 HTTP + 原生前端 |
 | 路径 | `D:\JDpreview` |
-| 版本 | v0.1.0（2026-11-04） |
+| 版本 | v1.1.0（2026-11-30） |
 | 运行 | `node src/server.js` → http://127.0.0.1:3080 |
-| 测试 | `node test/all.js`（30 用例） |
+| 测试 | `node test/all.js`（99 用例） |
 | 依赖 | 无第三方依赖；Node ≥ 20 |
 
 ## 数据流
@@ -19,9 +19,12 @@
 ```
 jd_text ──► parseJD ──► jd_json
 resume_text ──► parseResume/collectEvidence ──► 证据
-(jd_json, resume_text, strictness) ──► rewriteResume ──► rewrite_json(Fact Ledger)
+(jd_json, resume_text, strictness) ──► rewriteResume ──► rewrite_json(layout + suggestions + Fact Ledger)
 (resume_text, jd_json, rewrite_json) ──► gate ──► gate_json(verdict/score/violations)
 pipeline: PASS | REVISE(≤max_round) | BLOCK(回退1次) ──► 交付 JSON ──► 前端渲染
+(rewrite_json, decisions) ──► compose.applyDecisions ──► 新稿 + 新 Ledger ──► gate ──► 前端实时刷新
+新稿 ──► export/docx ──► .docx       新稿 ──► print.html ──► PDF
+新稿 + decisions + gate ──► resume_versions ──► 查看 / 导出 / 删除
 ```
 
 ## 里程碑
@@ -40,12 +43,18 @@ pipeline: PASS | REVISE(≤max_round) | BLOCK(回退1次) ──► 交付 JSON 
 | 2026-11-06 00:10 | v0.1.6：改进建议 + 截图粘贴/拖拽 + 解析修错 | 完成 |
 | 2026-11-06 00:40 | v0.1.7：真实样本回归（15 简历 + 4 JD），修断行/软技能/词库 | 完成 |
 | 2026-11-06 01:10 | v1.0.0 封版：格式体检、多段 JD 拆分、部署文件，功能冻结 | 完成 |
+| 2026-11-30 23:00 | v1.1.0：layout + 逐条采纳/拒绝/手改（手改同样过闸门） | 完成 |
+| 2026-11-30 23:00 | v1.1.0：简历版本库（保存/查看/回滚/删除） | 完成 |
+| 2026-11-30 23:00 | v1.1.0：DOCX 导出（自写 zip+OOXML）、打印/PDF 版式 | 完成 |
 
 ## 风险
 
 | 风险 | 影响 | 缓解 |
 |---|---|---|
 | 词库覆盖不足 | 小岗位能力项漏抽 | JD 解析结果显式展示，不静默；词库单文件可增量 |
+| 手改绕过「不编造」 | 用户自己写出假事实 | 手改走同一闸门（V1/V2/V3/V5），数字/强动词/实体当场拦；账目记 manual |
+| 版本库含简历原文 | 本机数据泄露面变大 | 只存本机 sqlite、不联网；提供删除版本与删除 JD 的入口 |
+| DOCX 版式简单 | 复杂模板要二次排版 | 已明确写进 README；后续可做模板层 |
 | 子串匹配误命中 | 证据判定偏宽 | V4 要求「命中且有原文」，闸门兜底；后续上分词 |
 | 无 LLM，措辞不改善 | 用户觉得"就调了个顺序" | 已在 PRD/README 说明；v0.3 接模型 |
 | 服务未鉴权 | 不能公网暴露 | 默认只监听 127.0.0.1 |
@@ -59,10 +68,13 @@ pipeline: PASS | REVISE(≤max_round) | BLOCK(回退1次) ──► 交付 JSON 
 - 陷阱用例（诱导编造）：硬门槛不满足 → 不建议投递，改写稿 0 处编造
 - 浏览器端：PDF 抽取 201 字；OCR 207 字、置信度 84
 - 推荐：示例池 1 条，匹配度 42%、命中核心 5/9
-- 测试：76/76 通过（含 15 份真实简历 + 4 段真实 JD 的回归）
+- 测试：99/99 通过（含 15 份真实简历 + 4 段真实 JD 的回归 + 逐条决定/导出 17 条）
+- v1.1 实测（2026-11-30）：示例 balanced → 2 条建议（1 术语 + 1 排序）；拒绝术语后 PASS/事实 100；
+  手改「服务 9000 家企业客户」→ BLOCK（V3，断言 21/22，事实一致率 95）；
+  导出 DOCX 3.4KB，python-docx 解析 20 段（Heading 1 × 4、List Paragraph × 10）；打印页 4 个标题 10 条要点。
 
-## 封版状态
+## 版本状态
 
-- 版本：v1.0.0（2026-11-05），功能冻结，只修 bug。
-- 未完成/明确不做：LLM 改写、英文 JD 优化、扫描件 OCR 精度、公网部署（文件已备好，等服务器）。
-- 下一步动作：部署 → 3 个真实用户试用两周 → 有数据再决定是否继续；没有就归档。
+- 版本：v1.1.0（2026-11-30）。v1.0 的「功能冻结」已解除，按「求职材料工作台」三阶段推进。
+- 本阶段完成：逐条采纳/拒绝/手改（含闸门复检）、版本库、DOCX 导出、打印/PDF。
+- 下一阶段（未做）：DOCX 富结构导入（保留原排版）、简历模板层、PPTX 大纲 → 生成 → 修改。

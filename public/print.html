@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>打印简历</title>
+    <style>
+      /* 打印版式：A4 + 条目不跨页 + 标题不孤行。屏幕预览与纸面用同一份样式，避免「预览一套、导出另一套」。 */
+      @page { size: A4; margin: 18mm 16mm; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 24px; background: #fff; color: #111;
+        font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", -apple-system, sans-serif;
+        font-size: 10.5pt; line-height: 1.7;
+      }
+      .sheet { max-width: 190mm; margin: 0 auto; }
+      h2 {
+        font-size: 12.5pt; margin: 14px 0 6px; padding-bottom: 2px;
+        border-bottom: 1px solid #ddd; break-after: avoid; page-break-after: avoid;
+      }
+      p { margin: 0 0 3px; }
+      .head { font-size: 11pt; }
+      .name { font-size: 18pt; font-weight: 700; margin: 0 0 2px; }
+      .bullet { padding-left: 13px; text-indent: -13px; margin: 0 0 3px; break-inside: avoid; page-break-inside: avoid; }
+      .gap { height: 6px; }
+      .toolbar { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; }
+      .toolbar button {
+        font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 6px;
+        border: 1px solid #ccc; background: #fff; cursor: pointer;
+      }
+      .toolbar button.primary { border-color: #0f766e; color: #0f766e; }
+      .hint { position: fixed; left: 14px; top: 16px; color: #888; font-size: 12px; }
+      .empty { color: #888; }
+      @media print {
+        .toolbar, .hint { display: none; }
+        body { padding: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <button class="primary" onclick="window.print()">打印 / 存为 PDF</button>
+      <button onclick="window.close()">关闭</button>
+    </div>
+    <div class="hint">在打印对话框里选「另存为 PDF」即可导出</div>
+    <div class="sheet" id="sheet"><p class="empty">正在载入…</p></div>
+
+    <script>
+      const esc = (s) =>
+        String(s ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      function render(text) {
+        const lines = String(text ?? '').split('\n');
+        let headerSeen = false;
+        const html = lines
+          .map((raw, i) => {
+            const line = raw.trim();
+            if (!line) return '<div class="gap"></div>';
+            if (line.startsWith('## ')) return `<h2>${esc(line.slice(3))}</h2>`;
+            if (/^[-–—•·]\s+/.test(line)) {
+              return `<p class="bullet">• ${esc(line.replace(/^[-–—•·]\s+/, ''))}</p>`;
+            }
+            // 第一个区块之前的行是姓名/联系方式，姓名单独放大
+            if (!headerSeen && i === 0) {
+              headerSeen = true;
+              return `<p class="name">${esc(line)}</p>`;
+            }
+            return `<p>${esc(line)}</p>`;
+          })
+          .join('');
+        document.getElementById('sheet').innerHTML = html || '<p class="empty">没有内容</p>';
+      }
+
+      async function load() {
+        let payload = null;
+        try {
+          payload = JSON.parse(sessionStorage.getItem('jdpreview:print') || 'null');
+        } catch {
+          payload = null;
+        }
+        if (!payload) {
+          const id = new URLSearchParams(location.search).get('id');
+          if (id) {
+            const data = await fetch(`/api/versions/${id}`).then((r) => r.json());
+            if (data.ok) payload = { title: data.version.label, text: data.version.rewritten_text };
+          }
+        }
+        if (!payload) {
+          document.getElementById('sheet').innerHTML =
+            '<p class="empty">没有找到要打印的内容。请回到结果页点「打印 / PDF」。</p>';
+          return;
+        }
+        document.title = payload.title || '打印简历';
+        render(payload.text);
+        // 等字体就绪再拉起打印对话框，避免打印预览里字体闪一下
+        const start = () => setTimeout(() => window.print(), 200);
+        if (document.fonts?.ready) document.fonts.ready.then(start);
+        else start();
+      }
+
+      load();
+    </script>
+  </body>
+</html>

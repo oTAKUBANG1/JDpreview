@@ -1,5 +1,6 @@
-// JD 岗位池：把用户贴过的 JD 匿名入库，去重、脱敏、记时效，供简历 → 岗位推荐使用。
+// JD 岗位池 + 简历版本库：把用户贴过的 JD 匿名入库，去重、脱敏、记时效，供简历 → 岗位推荐使用。
 // 只存 JD 文本，不存简历；JD 里常带 HR 手机号/邮箱，入库前统一打码。
+// v1.1 增：resume_versions —— 按职位保存的对齐版简历（含逐条决定与闸门结果），可列出/回滚/删除。
 
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -50,6 +51,24 @@ export function openStore(path = DEFAULT_PATH) {
     );
     CREATE INDEX IF NOT EXISTS idx_jds_last_seen ON jds(last_seen);
   `);
+  // 简历版本：label 由用户命名（默认「岗位名 · 时间」），decisions 存逐条采纳/拒绝，
+  // 这样「回滚」不是复制文本，而是把当时的决定重新拼一遍，结果可复现。
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS resume_versions (
+      id INTEGER PRIMARY KEY,
+      label TEXT NOT NULL DEFAULT '',
+      jd_id INTEGER,
+      jd_title TEXT NOT NULL DEFAULT '',
+      strictness TEXT NOT NULL DEFAULT 'balanced',
+      resume_text TEXT NOT NULL,
+      rewritten_text TEXT NOT NULL,
+      decisions_json TEXT NOT NULL DEFAULT '{}',
+      gate_json TEXT NOT NULL DEFAULT '{}',
+      ledger_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_versions_created ON resume_versions(created_at);
+  `);
 
   const stmt = {
     find: db.prepare('SELECT id FROM jds WHERE fingerprint = ?'),
@@ -63,7 +82,19 @@ export function openStore(path = DEFAULT_PATH) {
     list: db.prepare('SELECT * FROM jds WHERE last_seen >= ? ORDER BY last_seen DESC LIMIT ?'),
     all: db.prepare('SELECT * FROM jds ORDER BY last_seen DESC LIMIT ?'),
     byId: db.prepare('SELECT * FROM jds WHERE id = ?'),
+    del: db.prepare('DELETE FROM jds WHERE id = ?'),
     count: db.prepare('SELECT COUNT(*) AS c FROM jds'),
+    vInsert: db.prepare(
+      `INSERT INTO resume_versions
+       (label, jd_id, jd_title, strictness, resume_text, rewritten_text, decisions_json, gate_json, ledger_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ),
+    vList: db.prepare(
+      'SELECT id, label, jd_id, jd_title, strictness, created_at, length(rewritten_text) AS chars FROM resume_versions ORDER BY created_at DESC LIMIT ?',
+    ),
+    vGet: db.prepare('SELECT * FROM resume_versions WHERE id = ?'),
+    vDel: db.prepare('DELETE FROM resume_versions WHERE id = ?'),
+    vCount: db.prepare('SELECT COUNT(*) AS c FROM resume_versions'),
   };
 
   return {
@@ -100,6 +131,73 @@ export function openStore(path = DEFAULT_PATH) {
 
     count() {
       return Number(stmt.count.get().c);
+    },
+
+    /** 数据保护：删掉岗位池里的一条 JD（幂等） */
+    deleteJd(id) {
+      return Number(stmt.del.run(Number(id)).changes ?? 0) > 0;
+    },
+
+    /** 保存一份职位专属简历版本 */
+    saveVersion({
+      label = '',
+      jdId = null,
+      jdTitle = '',
+      strictness = 'balanced',
+      resumeText = '',
+      rewrittenText = '',
+      decisions = {},
+      gate = {},
+      ledger = [],
+      now = new Date(),
+    } = {}) {
+      const iso = now.toISOString();
+      const fallback = `${jdTitle || '未命名岗位'} · ${iso.slice(0, 16).replace('T', ' ')}`;
+      const finalLabel = String(label ?? '').trim().slice(0, 80) || fallback;
+      stmt.vInsert.run(
+        finalLabel,
+        jdId == null ? null : Number(jdId),
+        String(jdTitle ?? '').slice(0, 120),
+        String(strictness ?? 'balanced'),
+        String(resumeText ?? ''),
+        String(rewrittenText ?? ''),
+        JSON.stringify(decisions ?? {}),
+        JSON.stringify(gate ?? {}),
+        JSON.stringify(ledger ?? []),
+        iso,
+      );
+      const id = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+      return { id, label: finalLabel, created_at: iso };
+    },
+
+    listVersions({ limit = 50 } = {}) {
+      return stmt.vList.all(Math.max(1, Math.min(200, Number(limit) || 50)));
+    },
+
+    getVersion(id) {
+      const row = stmt.vGet.get(Number(id));
+      if (!row) return null;
+      return {
+        id: row.id,
+        label: row.label,
+        jd_id: row.jd_id,
+        jd_title: row.jd_title,
+        strictness: row.strictness,
+        resume_text: row.resume_text,
+        rewritten_text: row.rewritten_text,
+        decisions: JSON.parse(row.decisions_json || '{}'),
+        gate: JSON.parse(row.gate_json || '{}'),
+        ledger: JSON.parse(row.ledger_json || '[]'),
+        created_at: row.created_at,
+      };
+    },
+
+    deleteVersion(id) {
+      return Number(stmt.vDel.run(Number(id)).changes ?? 0) > 0;
+    },
+
+    countVersions() {
+      return Number(stmt.vCount.get().c);
     },
 
     close() {
