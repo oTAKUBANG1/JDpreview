@@ -7,7 +7,7 @@
 //   node scripts/review-bundle.mjs --focus 账目     # 给「请重点看」加一句重点
 //   node scripts/review-bundle.mjs --no-test       # 跳过实跑测试（只打包）
 //
-// 产出：reviews/v<版本>-<短哈希>.md；超过 40KB 时额外产出一份 .compact.md（diff 只留统计）。
+// 产出：reviews/v<版本>-<短哈希>.md；超过 20KB 时额外产出一份 .compact.md（diff 只留统计）。
 //
 // 原则：包里每一段都由 git 或测试实跑得出，不写手写摘要 —— 审查方看到的就是仓库与测试的真实状态。
 
@@ -44,13 +44,16 @@ const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'));
 const version = pkg.version ?? '0.0.0';
 
 // —— 变更清单 ——
+// reviews/ 里的历史审查包不参与本次审查（否则包会把自己上一版整个嵌进去，越滚越大）
+const SKIP_PREFIX = ['reviews/'];
 const nameStatus = gitSafe('diff', '--name-status', prev, head)
   .split('\n')
   .filter(Boolean)
   .map((line) => {
     const [status, ...rest] = line.split('\t');
     return { status, path: rest.join('\t') };
-  });
+  })
+  .filter((f) => !SKIP_PREFIX.some((p) => f.path.startsWith(p)));
 
 const stat = gitSafe('diff', '--stat', prev, head).trim();
 
@@ -134,6 +137,7 @@ function buildBody(compact) {
     `| 提交 | ${gitSafe('log', '-1', '--format=%s', head).trim()} |`,
     `| 时间 | ${gitSafe('log', '-1', '--format=%ci', head).trim()} |`,
     `| 文件 | ${nameStatus.length} 个 |`,
+    '| 跳过 | `reviews/`（历史审查包不参与本次审查，否则包会把自己上一版嵌进来） |',
     '',
     '```',
     stat || '（无文件差异）',
@@ -193,12 +197,18 @@ function buildBody(compact) {
 const dir = resolve(ROOT, 'reviews');
 mkdirSync(dir, { recursive: true });
 
+// 一个版本只留最新一份包，别让 hash 不同的中间产物堆在 reviews/ 里
+const { readdirSync, unlinkSync } = await import('node:fs');
+for (const f of readdirSync(dir)) {
+  if (f.startsWith(`v${version}-`) && /(\.[a-z]+)?\.md$/.test(f)) unlinkSync(resolve(dir, f));
+}
+
 const full = buildBody(false);
 const fullPath = resolve(dir, `v${version}-${head}.md`);
 writeFileSync(fullPath, full, 'utf8');
 
 const report = [`${fullPath}  ${full.length} bytes`];
-if (full.length > 40000) {
+if (full.length > 20000) {
   const compact = buildBody(true);
   const compactPath = resolve(dir, `v${version}-${head}.compact.md`);
   writeFileSync(compactPath, compact, 'utf8');
