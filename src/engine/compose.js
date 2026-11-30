@@ -5,6 +5,12 @@
 // decisions 形状：
 //   { term: { C01: 'accept' | 'reject' }, order: { S0: 'accept' | 'reject' }, overrides: { L14: '你手改后的整行文本' } }
 // 缺省（没写）一律视为 accept，这样不传 decisions 时与 v1.0 输出一致。
+//
+// 优先级（服务端硬规则，不依赖前端把状态清干净）：
+//   非空 overrides[行 id]  >  term/order 决定  >  默认采纳
+// 某行一旦有非空手改，这行就归你所有：输出用你改的文本，账目里也不再记这行的任何 AI 改动
+// （内容与原文不同 → 记一条 manual；内容就是原文 → 当没改过，不记 manual，也不记术语，免得多出一条
+// 输出里并不存在的改动）。所以 reject 与手改同时提交时，结果按用户文本走，而不是按 reject 走。
 
 function pick(line, decisions) {
   const override = decisions.overrides?.[line.id];
@@ -41,6 +47,8 @@ export function composeFromLayout(layout, decisions = {}) {
  * 重建 Ledger：只留「真的出现在新稿里」的改动。
  * - 被拒绝的术语替换 → 不入账
  * - 被手改的行 → 记成一条 manual 改动（before=原文，after=你写的），交给闸门按同样规则复检
+ * - 手改回原文 → 这行不记任何改动：既不记 manual，也不把术语建议算成已应用
+ *   （否则账目宣称的改动在输出里不存在，账目与稿子就对不上了）
  * - 被拒绝的重排 → 该区块的 order 账目不入账
  */
 export function rebuildLedger(rewrite_json, decisions = {}) {
@@ -67,21 +75,24 @@ export function rebuildLedger(rewrite_json, decisions = {}) {
     for (const line of sec.lines) {
       const override = decisions.overrides?.[line.id];
       const text = typeof override === 'string' ? override.trim() : '';
-      if (text && text !== line.text) {
-        manualSeq += 1;
-        ledger.push({
-          change_id: `M${String(manualSeq).padStart(2, '0')}`,
-          change_type: 'manual',
-          competency_id: '',
-          section_id: sec.id,
-          line_id: line.id,
-          before: line.text,
-          after: text,
-          source_quote: line.text,
-          source_type: 'explicit',
-          confidence: 1,
-          reason: '你手动改写的措辞（提交前同样按闸门规则复检：不得新增数字/实体/强动词）',
-        });
+      // 非空手改 = 这一行归用户，账目处理到此为止（不能落到下面的术语分支）
+      if (text) {
+        if (text !== line.text) {
+          manualSeq += 1;
+          ledger.push({
+            change_id: `M${String(manualSeq).padStart(2, '0')}`,
+            change_type: 'manual',
+            competency_id: '',
+            section_id: sec.id,
+            line_id: line.id,
+            before: line.text,
+            after: text,
+            source_quote: line.text,
+            source_type: 'explicit',
+            confidence: 1,
+            reason: '你手动改写的措辞（提交前同样按闸门规则复检：不得新增数字/实体/强动词）',
+          });
+        }
         continue;
       }
       if (!line.change_id) continue;

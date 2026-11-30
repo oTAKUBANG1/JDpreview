@@ -195,6 +195,41 @@ test('接口：版本保存 → 列表 → 导出 docx → 删除', async () => 
   });
 });
 
+test('接口：compose 服务端优先级 = 手改 > 术语，账目跟着输出走', async () => {
+  await withServer(async (base) => {
+    const analyzed = await analyzeOnce(base);
+    const term = (analyzed.rewrite_json.suggestions || []).find((s) => s.kind === 'term');
+    if (!term) return; // 示例没触发术语替换就跳过，不制造假断言
+    const line = analyzed.rewrite_json.layout.sections
+      .flatMap((s) => s.lines)
+      .find((l) => l.change_id === term.change_id);
+    assert.ok(line, '术语建议必须能定位到 layout 的某一行');
+
+    const res = await fetch(`${base}/api/compose`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        resume_text: SAMPLE_RESUME,
+        jd_json: analyzed.jd_json,
+        rewrite_json: analyzed.rewrite_json,
+        decisions: {
+          term: { [term.change_id]: 'accept' },
+          overrides: { [line.id]: line.text }, // 改回原文
+        },
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.rewritten_resume.includes(term.after), false, '手改优先，不能输出术语替换');
+    assert.equal(
+      data.fact_ledger.some((e) => e.change_id === term.change_id),
+      false,
+      '账目不能记输出里不存在的改动',
+    );
+    assert.equal(data.gate_json.verdict, 'PASS');
+  });
+});
+
 test('接口：导出当前稿 docx，空文本返回 422', async () => {
   await withServer(async (base) => {
     const ok = await fetch(`${base}/api/export/docx`, {

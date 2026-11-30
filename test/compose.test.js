@@ -37,6 +37,14 @@ function analyzeBoxed(jd = SAMPLE_JD, resume = SAMPLE_RESUME, strictness = 'bala
   return r;
 }
 
+/** 按 change_id 找回 layout 里那一行，避免测试硬编码 L14 / C01 这类 id */
+function lineOfChange(layout, changeId) {
+  for (const sec of layout.sections) {
+    for (const line of sec.lines) if (line.change_id === changeId) return line;
+  }
+  return null;
+}
+
 test('不传 decisions 时，拼装结果与流水线输出逐字相同', () => {
   const r = analyzeBoxed();
   assert.equal(composeFromLayout(r.rewrite_json.layout), r.rewrite_json.rewritten_resume);
@@ -152,6 +160,69 @@ test('手改只是措辞（不新增事实）→ 通过，并记成 manual 账�
   const manual = applied.fact_ledger.find((e) => e.change_type === 'manual');
   assert.ok(manual, '手改必须留账');
   assert.equal(manual.before, target.text);
+  assert.equal(g.verdict, 'PASS');
+});
+
+// --- 边界：手改与术语建议作用在同一行时，输出与账目必须一致 ---
+
+test('手改回原文 + 同时采纳术语替换 → 输出原文，账目里不出现该行术语项', () => {
+  const r = analyzeBoxed(JD, RESUME);
+  const term = r.rewrite_json.suggestions.find((s) => s.kind === 'term');
+  assert.ok(term, '示例应产生术语替换');
+  const line = lineOfChange(r.rewrite_json.layout, term.change_id);
+  assert.ok(line, '术语建议必须能定位到 layout 的某一行');
+
+  const decisions = {
+    term: { [term.change_id]: 'accept' },
+    overrides: { [line.id]: line.text }, // 用户打开又改回原文
+  };
+  const { applied, g } = gateFor(r, decisions);
+
+  assert.ok(applied.rewritten_resume.includes(line.text), '手改回原文就该输出原文');
+  assert.equal(
+    applied.rewritten_resume.includes(term.after),
+    false,
+    '手改优先，术语替换不能又冒出来',
+  );
+  assert.equal(
+    applied.fact_ledger.some((e) => e.change_id === term.change_id),
+    false,
+    '账目不能记一条输出里根本不存在的改动',
+  );
+  assert.equal(
+    applied.fact_ledger.some((e) => e.change_type === 'manual' && e.line_id === line.id),
+    false,
+    '内容没变（等于原文）就不该记 manual',
+  );
+  assert.equal(g.verdict, 'PASS');
+});
+
+test('术语 reject 与手改同时提交 → 用手改文本，且不记该行术语账目', () => {
+  const r = analyzeBoxed(JD, RESUME);
+  const term = r.rewrite_json.suggestions.find((s) => s.kind === 'term');
+  assert.ok(term);
+  const line = lineOfChange(r.rewrite_json.layout, term.change_id);
+  assert.ok(line);
+
+  const mine = '负责用户访谈与问卷（30 份），输出调研报告';
+  const decisions = {
+    term: { [term.change_id]: 'reject' },
+    overrides: { [line.id]: mine },
+  };
+  const { applied, g } = gateFor(r, decisions);
+
+  assert.ok(applied.rewritten_resume.includes(mine), '服务端优先级：手改 > reject');
+  assert.equal(applied.rewritten_resume.includes(term.after), false);
+  assert.equal(
+    applied.fact_ledger.some((e) => e.change_id === term.change_id),
+    false,
+    '手改占用了这行，术语账目就不该在',
+  );
+  const manual = applied.fact_ledger.find((e) => e.line_id === line.id);
+  assert.ok(manual, '手改必须留账');
+  assert.equal(manual.change_type, 'manual');
+  assert.equal(manual.before, line.text);
+  assert.equal(manual.after, mine);
   assert.equal(g.verdict, 'PASS');
 });
 
