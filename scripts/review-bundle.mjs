@@ -114,75 +114,79 @@ function fileBlock({ status, path }) {
   return `\`\`\`\n${text}\n\`\`\`\n`;
 }
 
+/** 把 CHANGELOG 片段整体降一级标题，免得它的 `##` 和本包的章节抢层级 */
+function demoteHeadings(md) {
+  return md
+    .split('\n')
+    .map((l) => (/^#{1,5} /.test(l) ? `#${l}` : l))
+    .join('\n');
+}
+
 function buildBody(compact) {
-  const parts = [];
-  parts.push(`# 审查包 · v${version} · \`${prev} → ${head}\``);
-  parts.push('');
-  parts.push('> 本文件由 `node scripts/review-bundle.mjs` 生成：内容全部来自 git 与测试实跑，没有手写摘要。');
-  parts.push('');
-  parts.push('## 1. 范围');
-  parts.push('');
-  parts.push(`| 项 | 值 |`);
-  parts.push(`|---|---|`);
-  parts.push(`| 版本 | ${version} |`);
-  parts.push(`| 起点 | \`${prev}\`（${since}） |`);
-  parts.push(`| 终点 | \`${head}\` |`);
-  parts.push(`| 提交 | ${gitSafe('log', '-1', '--format=%s', head).trim()} |`);
-  parts.push(`| 时间 | ${gitSafe('log', '-1', '--format=%ci', head).trim()} |`);
-  parts.push(`| 文件 | ${nameStatus.length} 个 |`);
-  parts.push('');
-  parts.push('```');
-  parts.push(stat || '（无文件差异）');
-  parts.push('```');
-  parts.push('');
+  const sections = [];
+
+  const range = [
+    '| 项 | 值 |',
+    '|---|---|',
+    `| 版本 | ${version} |`,
+    `| 起点 | \`${prev}\`${since !== prev ? ` ← \`${since}\`` : ''} |`,
+    `| 终点 | \`${head}\` |`,
+    `| 提交 | ${gitSafe('log', '-1', '--format=%s', head).trim()} |`,
+    `| 时间 | ${gitSafe('log', '-1', '--format=%ci', head).trim()} |`,
+    `| 文件 | ${nameStatus.length} 个 |`,
+    '',
+    '```',
+    stat || '（无文件差异）',
+    '```',
+  ].join('\n');
+  sections.push({ title: '范围', body: range });
 
   const cl = changelogSection(version);
-  if (cl) {
-    parts.push('## 2. 本版声明（CHANGELOG 原文）');
-    parts.push('');
-    parts.push(cl);
-    parts.push('');
-  }
+  if (cl) sections.push({ title: '本版声明（CHANGELOG 原文）', body: demoteHeadings(cl) });
 
   const routes = routeChanges();
-  if (routes) {
-    parts.push('## 3. 接口变化（从 `src/server.js` diff 抽出的路由行）');
-    parts.push('');
-    parts.push(routes);
-    parts.push('');
-  }
+  if (routes) sections.push({ title: '接口变化（从 `src/server.js` diff 抽出的路由行）', body: routes });
 
-  parts.push('## 4. 测试实跑');
-  parts.push('');
-  parts.push(runTests());
-  parts.push('');
+  sections.push({ title: '测试实跑', body: runTests() });
 
-  parts.push(compact ? '## 5. 变更清单（compact：不含逐文件 diff）' : '## 5. 逐文件 diff');
-  parts.push('');
   if (compact) {
-    for (const f of nameStatus) parts.push(`- \`${f.status}\` ${f.path}`);
+    sections.push({
+      title: '变更清单（compact：不含逐文件 diff）',
+      body: nameStatus.map((f) => `- \`${f.status}\` ${f.path}`).join('\n'),
+    });
   } else {
+    const perFile = [];
     for (const f of nameStatus) {
-      parts.push(`### ${f.status} \`${f.path}\``);
-      parts.push('');
-      parts.push(fileBlock(f));
+      perFile.push(`### ${f.status} \`${f.path}\``, '', fileBlock(f));
     }
+    sections.push({ title: '逐文件 diff', body: perFile.join('\n') });
   }
-  parts.push('');
 
-  parts.push('## 6. 请重点看');
-  parts.push('');
-  if (focus) parts.push(`- 重点：${focus}`);
-  parts.push('- 账目（`fact_ledger`）与最终稿是否逐条对得上：账目里有的改动，稿子里必须真的有；稿子里有的改动，账目必须解释得出。');
-  parts.push('- 闸门（`gate.js` V1–V5）会不会被这一版的新输入误判：既不能放过编造，也不能把合法操作判成 BLOCK。');
-  parts.push('- 新增/修改的行为有没有对应的测试，且那条测试是不是真的咬得住（回退代码应该失败）。');
-  parts.push('');
-  parts.push('## 7. 已知限制');
-  parts.push('');
-  parts.push('- 非 UI 变更时本包不含前端交互验证；UI 相关改动请一并看 `tmp/ui-check.mjs` 的实跑结果。');
-  parts.push('- 测试是在本机 danger-full-access 环境跑的，不是 CI。');
-  parts.push('');
+  const focusBody = [
+    ...(focus ? [`- 重点：${focus}`] : []),
+    '- 账目（`fact_ledger`）与最终稿是否逐条对得上：账目里有的改动，稿子里必须真的有；稿子里有的改动，账目必须解释得出。',
+    '- 闸门（`gate.js` V1–V5）会不会被这一版的新输入误判：既不能放过编造，也不能把合法操作判成 BLOCK。',
+    '- 新增/修改的行为有没有对应的测试，且那条测试是不是真的咬得住（回退代码应该失败）。',
+  ].join('\n');
+  sections.push({ title: '请重点看', body: focusBody });
 
+  sections.push({
+    title: '已知限制',
+    body: [
+      '- 非 UI 变更时本包不含前端交互验证；UI 相关改动请一并看 `tmp/ui-check.mjs` 的实跑结果。',
+      '- 测试是在本机 danger-full-access 环境跑的，不是 CI。',
+    ].join('\n'),
+  });
+
+  const parts = [
+    `# 审查包 · v${version} · \`${prev} → ${head}\``,
+    '',
+    '> 本文件由 `node scripts/review-bundle.mjs` 生成：内容全部来自 git 与测试实跑，没有手写摘要。',
+    '',
+  ];
+  sections.forEach((s, i) => {
+    parts.push(`## ${i + 1}. ${s.title}`, '', s.body, '');
+  });
   return parts.join('\n');
 }
 

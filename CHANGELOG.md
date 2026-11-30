@@ -8,6 +8,9 @@
 
 触发条件：`POST /api/compose` 收到「非空 override 且文本等于该行原文 + 同一行术语 accept」。UI 会不会自动清状态不在这次的证据范围内（审查材料未含前端）。
 
+### Added
+- **发版审查包生成器**：`scripts/review-bundle.mjs`（`npm run review`）。按 commit 区间把范围、CHANGELOG 该版原文、接口变化、测试实跑输出、逐文件 diff、重点看什么、已知限制打成 `reviews/v<版本>-<短哈希>.md`；超过 40KB 另出 `.compact.md` 供粘贴。内容全部来自 git 与测试，不写手写摘要。此后每版必出。
+
 ### Fixed
 - `src/engine/compose.js` `rebuildLedger`：非空 `overrides[行id]` 一旦存在，该行的账目处理到此结束。内容与原文不同 → 记 `manual`；内容等于原文 → 这条改动整个不存在（既不记 `manual`，也不再把术语建议算成已应用）。此前是 `if (text && text !== line.text)` 后继续往下走，会漏进术语分支。
 

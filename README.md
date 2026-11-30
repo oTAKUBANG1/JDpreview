@@ -92,6 +92,20 @@ JD 解析 ──► 证据匹配 ──► 对齐改写 ──► 防幻觉闸�
 
 结论（按优先级）：硬门槛不满足 → 不建议投递；事实一致率 < 100 → 不建议投递；must 有缺口或闸门未 PASS → 建议补充后投递；否则可投递。
 
+## 发版与审查
+
+每次动版本号，必须产出一份审查包再交付审查，流程固定：
+
+```bash
+node test/all.js                                   # 1. 全绿
+npm run review -- --since <上一个版本或 commit>     # 2. 生成 reviews/v<版本>-<短哈希>.md
+```
+
+- 审查包内容全部由 git 与测试实跑得出（范围、CHANGELOG 该段原文、接口变化、测试输出、逐文件 diff、重点看什么、已知限制），不写手写摘要 —— 审查方看到的就是仓库真实状态。
+- 超过 40KB 会额外产出一份 `.compact.md`（diff 只留统计），方便直接贴进对话框。
+- 审查意见回来先落成 commit 再改代码，改动照旧走一遍本流程，出下一版审查包。
+- 审查通过才推远端（`git push` 要你点头）。
+
 ## 目录
 
 ```
@@ -101,6 +115,8 @@ src/engine/       规则引擎（解析/匹配/改写/闸门/硬门槛），comp
 src/export/       zip.js（自写 zip）+ docx.js（最小 OOXML）
 src/fetcher.js    链接导入 + SSRF 防护
 src/server.js     零依赖 HTTP 服务
+scripts/          review-bundle.mjs（发版审查包）、vendor-assets.mjs、browser-verify.mjs
+reviews/          每版审查包与外部审查记录（入库，便于给审查方一个稳定地址）
 test/             node:test 用例
 docs/ PRD、项目状态、交付说明
 plan/             任务树与路线图
