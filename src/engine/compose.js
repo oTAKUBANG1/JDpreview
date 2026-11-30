@@ -3,23 +3,37 @@
 // 不会出现「回退之后其他改动跟着糊掉」的问题。
 //
 // decisions 形状：
-//   { term: { C01: 'accept' | 'reject' }, order: { S0: 'accept' | 'reject' }, overrides: { L14: '你手改后的整行文本' } }
-// 缺省（没写）一律视为 accept，这样不传 decisions 时与 v1.0 输出一致。
+//   { term: { C01: 'accept' | 'reject' }, order: { S0: 'accept' | 'reject' },
+//     phrase: { L14: 'accept' | 'reject' }, overrides: { L14: '你手改后的整行文本' } }
+// term/order 缺省（没写）视为 accept —— 它们只是语义等价替换与排序，不传 decisions 时与 v1.0 一致。
+// phrase 缺省视为**不采纳**：句式整理是「删字」，比术语替换更重，必须你逐条点；所以默认输出与 v1.1 逐字节一致。
 //
 // 优先级（服务端硬规则，不依赖前端把状态清干净）：
-//   非空 overrides[行 id]  >  term/order 决定  >  默认采纳
+//   非空 overrides[行 id]  >  phrase 采纳  >  term/order 决定  >  默认
 // 某行一旦有非空手改，这行就归你所有：输出用你改的文本，账目里也不再记这行的任何 AI 改动
 // （内容与原文不同 → 记一条 manual；内容就是原文 → 当没改过，不记 manual，也不记术语，免得多出一条
 // 输出里并不存在的改动）。所以 reject 与手改同时提交时，结果按用户文本走，而不是按 reject 走。
 
+import { tidyLine } from './phrase.js';
+
+/** 术语这一层的选择：拒绝→原文，采纳→after */
+function termChoice(line, decisions) {
+  if (!line.change_id) return line.text;
+  if (decisions.term?.[line.change_id] === 'reject') return line.text;
+  return line.after || line.text;
+}
+
+/** 句式这一层的选择：只有显式 accept 才整理；整理不出东西就回原样 */
+function phraseChoice(text, line, decisions) {
+  if (decisions.phrase?.[line.id] !== 'accept') return text;
+  return tidyLine(text).after || text;
+}
+
 function pick(line, decisions) {
   const override = decisions.overrides?.[line.id];
   const text = typeof override === 'string' ? override.trim() : '';
-  if (text) return text;
-  if (!line.change_id) return line.text;
-  const verdict = decisions.term?.[line.change_id];
-  if (verdict === 'reject') return line.text;
-  return line.after || line.text;
+  if (text) return text; // 手改优先，且不再做句式整理（用户写的就是最终文本）
+  return phraseChoice(termChoice(line, decisions), line, decisions);
 }
 
 /** 纯文本拼装：header → 每个区块「## 标题 + 条目」 */
@@ -49,6 +63,8 @@ export function composeFromLayout(layout, decisions = {}) {
  * - 被手改的行 → 记成一条 manual 改动（before=原文，after=你写的），交给闸门按同样规则复检
  * - 手改回原文 → 这行不记任何改动：既不记 manual，也不把术语建议算成已应用
  *   （否则账目宣称的改动在输出里不存在，账目与稿子就对不上了）
+ * - 采纳句式整理（phrase）→ 一行只记一条 phrase 账，before=原文、after=最终文本，
+ *   该行的术语对齐效果合并进这条（`supersedes` 标明原先那条术语改动），不再单列术语项
  * - 被拒绝的重排 → 该区块的 order 账目不入账
  */
 export function rebuildLedger(rewrite_json, decisions = {}) {
@@ -67,6 +83,11 @@ export function rebuildLedger(rewrite_json, decisions = {}) {
   }
   const ledger = [];
   let manualSeq = 0;
+  const phraseIdByLine = new Map(
+    (rewrite_json.suggestions ?? [])
+      .filter((s) => s.kind === 'phrase')
+      .map((s) => [s.line_id, s.change_id]),
+  );
   for (const sec of layout.sections ?? []) {
     const rejected = decisions.order?.[sec.id] === 'reject';
     if (!rejected) {
@@ -95,8 +116,54 @@ export function rebuildLedger(rewrite_json, decisions = {}) {
         }
         continue;
       }
-      if (!line.change_id) continue;
-      if (decisions.term?.[line.change_id] === 'reject') continue;
+      if (!line.change_id) {
+        // 没有术语改动的行，只可能被句式整理改到；没改了就不用继续
+        const baseOnly = phraseChoice(line.text, line, decisions);
+        if (baseOnly !== line.text) {
+          ledger.push({
+            change_id: phraseIdByLine.get(line.id) ?? `P${line.id.replace(/^L/, '')}`,
+            change_type: 'phrase',
+            competency_id: '',
+            section_id: sec.id,
+            line_id: line.id,
+            before: line.text,
+            after: baseOnly,
+            source_quote: line.text,
+            source_type: 'explicit',
+            confidence: 1,
+            supersedes: '',
+            reason: '句式整理：删掉不承载事实的修饰与冗余连接词（只删不增）',
+          });
+        }
+        continue;
+      }
+
+      const base = termChoice(line, decisions);
+      const final = phraseChoice(base, line, decisions);
+      // 最终文本等于原文 → 这一行没有任何改动，不记账（术语项也不能记）
+      if (final === line.text) continue;
+
+      if (final !== base) {
+        // 句式整理生效：一行只记一条账。术语对齐的效果已经包含在 before→after 里，
+        // 不能再单独记一条 —— 那条的 after 在最终稿里找不到，闸门 V1 会误判「无依据」。
+        const termApplied = Boolean(line.change_id) && decisions.term?.[line.change_id] !== 'reject';
+        ledger.push({
+          change_id: phraseIdByLine.get(line.id) ?? `P${line.id.replace(/^L/, '')}`,
+          change_type: 'phrase',
+          competency_id: '',
+          section_id: sec.id,
+          line_id: line.id,
+          before: line.text,
+          after: final,
+          source_quote: line.text,
+          source_type: 'explicit',
+          confidence: 1,
+          supersedes: termApplied ? line.change_id : '',
+          reason: '句式整理：删掉不承载事实的修饰与冗余连接词（只删不增）；本条已包含该行的术语对齐效果',
+        });
+        continue;
+      }
+
       const entry = termById.get(line.change_id);
       if (entry) ledger.push(entry);
     }

@@ -14,4 +14,5 @@ import './gate.test.js';
 import './pipeline.test.js';
 import './server.test.js';
 import './compose.test.js';
+import './phrase.test.js';
 import './export.test.js';

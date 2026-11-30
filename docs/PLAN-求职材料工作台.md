@@ -39,12 +39,12 @@
 | T3 | `compose.js`：按决定重建稿 + 重建账目（`rebuildLedger`） | 手改写进原文没有的数字 → `BLOCK`（V3） | ✅ |
 | T4 | 版本库 + DOCX 导出 + 打印 / PDF | python-docx 解析 20 段（Heading 1 ×4、List Paragraph ×10）；打印页 4 标题 10 要点 | ✅ |
 
-### P1 · 下一阶段（建议 v1.2）
+### P1 · 进行中（v1.2）
 
-| 任务 | 内容 | 验收标准 | 主要文件 |
-|---|---|---|---|
-| T5 | 句子级重写建议（`kind: 'phrase'`），仍走 decisions / 账目 / 闸门，不允许自由生成 | 新增 ≥5 用例；默认输出仍与 v1.1 逐字节一致；编造用例仍 BLOCK | `engine/rewrite.js`、`engine/compose.js` |
-| T6 | 版本差异对比：两版并列 + 行级高亮，差异点可回溯到 ledger 条目 | UI e2e 能定位到「本行来自 C01 / S1 / 手改」；只读不写 | `public/app.js`、`public/index.html` |
+| 任务 | 内容 | 验收标准 | 主要文件 | 状态 |
+|---|---|---|---|---|
+| T5 | 句子级重写建议（`kind: 'phrase'`），仍走 decisions / 账目 / 闸门，不允许自由生成 | 新增 ≥5 用例；默认输出仍与 v1.1 逐字节一致；编造用例仍 BLOCK | `engine/rewrite.js`、`engine/phrase.js`、`engine/compose.js` | ✅ v1.2.0（8 条新用例，110 全绿，默认输出逐字节一致） |
+| T6 | 版本差异对比：两版并列 + 行级高亮，差异点可回溯到 ledger 条目 | UI e2e 能定位到「本行来自 C01 / S1 / 手改」；只读不写 | `public/app.js`、`public/index.html` | 待做（下一步） |
 | T7 | DOCX 模板层：字体 / 字号 / 页边距 / 页眉 / 对齐，可存为模板 | python-docx 解析断言模板生效；打印页与 DOCX 视觉一致 | `export/docx.js`、`public/print.html` |
 | T8 | DOCX 富结构导入：保留段落层级、加粗、列表，替换「抽纯文本」 | 导入→导出往返结构不丢；3 份真实简历回归 | `public/importers.js`、`engine/parse.js` |
 | T9 | 匹配从子串升级到同义/近义（本地词表或分词），不动闸门 | 新增样本同义命中率提升有实测数字 | `engine/keywords.js`、`engine/analyze.js` |

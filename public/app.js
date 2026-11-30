@@ -5,7 +5,7 @@ import { fileToText } from './importers.js';
 
 let current = null;
 // 逐条决定：term/order 里存 'reject' 表示拒绝，缺省即采纳；overrides 存用户手改的整行文本
-let decisions = { term: {}, order: {}, overrides: {} };
+let decisions = { term: {}, order: {}, phrase: {}, overrides: {} };
 let viewing = null; // 正在查看的已保存版本（只读）
 let composeTimer = null;
 
@@ -119,7 +119,7 @@ function render(data) {
   renderHardGate(data.hard_gate);
   renderMatrix(data.matrix);
 
-  decisions = { term: {}, order: {}, overrides: {} };
+  decisions = { term: {}, order: {}, phrase: {}, overrides: {} };
   viewing = null;
   renderRewritten(rw.rewritten_resume);
   $('#versionLabel').value = '';
@@ -169,9 +169,10 @@ function suggestionsOf() {
 }
 
 function isRejected(s) {
-  return s.kind === 'order'
-    ? decisions.order[s.section_id] === 'reject'
-    : decisions.term[s.change_id] === 'reject';
+  if (s.kind === 'order') return decisions.order[s.section_id] === 'reject';
+  // 句式整理默认**不采纳**（要逐条点），所以「没写 accept」就是未采纳
+  if (s.kind === 'phrase') return decisions.phrase[s.line_id] !== 'accept';
+  return decisions.term[s.change_id] === 'reject';
 }
 
 function suggestionStats() {
@@ -207,6 +208,24 @@ function cardFor(s) {
       <ul class="moves">${s.moves.map((m) => `<li>前移 ${m.delta} 位 · ${esc(m.text)}</li>`).join('')}</ul>
     </div>`;
   }
+  if (s.kind === 'phrase') {
+    // 只删不增的句式整理：只给「采纳/不采纳」，不给输入框（想改字请用术语卡的手改或直接手改行）
+    return `<div class="sug ${rejected ? 'rejected' : ''}" data-sug="${esc(s.id)}">
+      <div class="sug-head">
+        <span class="chip phrase">句式</span>
+        <span class="hint">省 ${s.saved} 字${s.removed?.length ? ` · 删了「${esc(s.removed.map((r) => r.text).join('、'))}」` : ''}</span>
+        <div class="seg" data-kind="phrase" data-key="${esc(s.line_id)}">
+          <button data-decide="accept">采纳</button><button data-decide="reject">不采纳</button>
+        </div>
+      </div>
+      <div class="sug-body">
+        <div class="sug-before" title="当前文本">${esc(s.before)}</div>
+        <div class="sug-after">${esc(s.after)}</div>
+      </div>
+      <div class="sug-meta">${esc(s.reason)}${s.term_change_id ? ' · 与术语对齐合并为一条账（不重复记）' : ''}</div>
+    </div>`;
+  }
+
   const override = decisions.overrides[s.line_id];
   const shown = typeof override === 'string' ? override : s.after;
   return `<div class="sug ${rejected ? 'rejected' : ''}" data-sug="${esc(s.id)}">
@@ -230,9 +249,16 @@ function cardFor(s) {
 function syncSuggestions() {
   for (const seg of $$('.seg[data-kind]')) {
     const { kind, key } = seg.dataset;
-    const rejected = kind === 'order' ? decisions.order[key] === 'reject' : decisions.term[key] === 'reject';
+    const rejected =
+      kind === 'order'
+        ? decisions.order[key] === 'reject'
+        : kind === 'phrase'
+          ? decisions.phrase[key] !== 'accept'
+          : decisions.term[key] === 'reject';
     for (const btn of seg.querySelectorAll('[data-decide]')) {
-      const on = btn.dataset.decide === 'reject' ? rejected : !rejected;
+      const isRejectBtn = btn.dataset.decide === 'reject';
+      // 句式卡的第二颗按钮叫「不采纳」，语义同「拒绝」
+      const on = isRejectBtn ? rejected : !rejected;
       btn.classList.toggle('on', on);
     }
   }
@@ -245,7 +271,7 @@ function syncSuggestions() {
     if (input) input.disabled = isRejected(sug);
   }
   const st = suggestionStats();
-  $('#sugStats').textContent = `共 ${st.total} 条 · 采纳 ${st.accepted} · 拒绝 ${st.rejected}${st.edited ? ` · 手改 ${st.edited}` : ''}`;
+  $('#sugStats').textContent = `共 ${st.total} 条 · 采纳 ${st.accepted} · 未采纳 ${st.rejected}${st.edited ? ` · 手改 ${st.edited}` : ''}`;
 }
 
 function renderLedgerTable(ledger) {
@@ -260,7 +286,15 @@ function renderLedgerTable(ledger) {
       .map(
         (e) => `<tr>
           <td class="mono">${esc(e.change_id)}</td>
-          <td><span class="chip ${esc(e.change_type || 'explicit')}">${esc(e.change_type === 'term' ? '术语' : e.change_type === 'order' ? '排序' : '手改')}</span></td>
+          <td><span class="chip ${esc(e.change_type || 'explicit')}">${esc(
+            e.change_type === 'term'
+              ? '术语'
+              : e.change_type === 'order'
+                ? '排序'
+                : e.change_type === 'phrase'
+                  ? '句式'
+                  : '手改',
+          )}</span></td>
           <td>${e.change_type === 'order' ? `<span class="hint">${esc(e.reason)}</span>` : `${esc(e.before)}<br><span class="hint">↓</span><br>${esc(e.after)}`}</td>
           <td class="hint">${esc(e.source_quote || '—')}</td>
         </tr>`,
@@ -967,7 +1001,12 @@ document.addEventListener('click', (e) => {
     const seg = decide.closest('.seg');
     const { kind, key } = seg.dataset;
     if (decide.dataset.decide === 'reject') {
-      decisions[kind][key] = 'reject';
+      if (kind === 'phrase') {
+        // 句式默认就没采纳，「不采纳」= 把 accept 去掉，回到默认
+        delete decisions.phrase[key];
+      } else {
+        decisions[kind][key] = 'reject';
+      }
       const card = decide.closest('.sug');
       const input = card?.querySelector('.sug-edit');
       if (input) {
@@ -975,6 +1014,8 @@ document.addEventListener('click', (e) => {
         delete decisions.overrides[input.dataset.line];
         input.value = input.dataset.after;
       }
+    } else if (kind === 'phrase') {
+      decisions.phrase[key] = 'accept';
     } else {
       delete decisions[kind][key];
     }
@@ -986,12 +1027,16 @@ document.addEventListener('click', (e) => {
   const bulk = e.target.closest('[data-bulk]');
   if (bulk) {
     const all = suggestionsOf();
-    decisions = { term: {}, order: {}, overrides: {} };
+    decisions = { term: {}, order: {}, phrase: {}, overrides: {} };
     if (bulk.dataset.bulk === 'reject') {
       for (const s of all) {
         if (s.kind === 'order') decisions.order[s.section_id] = 'reject';
+        else if (s.kind === 'phrase') continue; // 默认就不采纳，不用写 reject
         else decisions.term[s.change_id] = 'reject';
       }
+    } else {
+      // 全部采纳：术语/排序缺省即采纳，句式需要显式写 accept
+      for (const s of all) if (s.kind === 'phrase') decisions.phrase[s.line_id] = 'accept';
     }
     renderSuggestions(current.rewrite_json);
     recompose();

@@ -1,13 +1,16 @@
-// ③ 对齐改写：只做两类动作 —— 条目重排、语义等价术语对齐。
-// 这两类动作都不产生新事实，所以改写稿的事实一致率可以被机器验证。
-// 明确不做：自由重写句子、删减内容、补 STAR、加量化数字（这些留给 v0.2 的 LLM 模式，且必须过闸门）。
+// ③ 对齐改写：只做两类动作 —— 条目重排、语义等价术语对齐（v1.2 起多一类「只删不增的句式整理」）。
+// 这三类动作都不产生新事实，所以改写稿的事实一致率可以被机器验证。
+// 明确不做：自由重写句子、补 STAR、加量化数字（这些留给 LLM 模式，且必须过闸门）。
 //
 // v1.1：输出从「一整段文本」变成「layout（可寻址的块/行）+ suggestions（逐条建议）」，
 // 前端因此可以逐条采纳/拒绝/改字；默认全采纳时 compose 出来的文本与 v1.0 完全一致。
+// v1.2：新增 kind=phrase 建议，但它是**选择性**的（decisions.phrase 缺省 = 不采纳），
+// 所以默认输出仍与 v1.1 逐字节一致。
 
 import { parseResume, collectEvidence, lineRelevance } from './match.js';
 import { clip, hasNumber } from './utils.js';
 import { composeFromLayout } from './compose.js';
+import { tidyLine } from './phrase.js';
 
 // 只收「可以逐字替换且不改变事实」的近义词对，宁缺毋滥
 const SAFE_ALIGN = new Map([
@@ -125,6 +128,49 @@ function buildSuggestions(layout, fact_ledger, jd_json) {
     });
   }
   return suggestions;
+}
+
+/**
+ * 句式整理建议（kind=phrase）：只删不增的句子瘦身。
+ * before 取「默认采纳后」的文本（即术语对齐后的 after），这样建议内容与默认稿一致，
+ * 采纳后不会出现「先按术语替换、再按旧文本瘦身」的错位。
+ * 每条建议的 text 全部来自 phrase.tidyLine 的确定性计算，不存储、不手写。
+ */
+function buildPhraseSuggestions(layout, limit = 8) {
+  const candidates = [];
+  for (const sec of layout.sections) {
+    for (const line of sec.lines) {
+      const base = line.after || line.text;
+      const tidied = tidyLine(base);
+      if (!tidied.after || tidied.after === base) continue;
+      candidates.push({
+        section_id: sec.id,
+        section: sec.title,
+        line_id: line.id,
+        before: base,
+        after: tidied.after,
+        removed: tidied.removed,
+        saved: tidied.saved,
+        term_change_id: line.change_id ?? '',
+      });
+    }
+  }
+  // 省字多的优先，同样的字数按行号稳定排序（保证同样的输入产出同样的建议清单）
+  candidates.sort((a, b) => b.saved - a.saved || a.line_id.localeCompare(b.line_id));
+  return candidates.slice(0, limit).map((c, i) => ({
+    id: `P${String(i + 1).padStart(2, '0')}`,
+    kind: 'phrase',
+    change_id: `P${String(i + 1).padStart(2, '0')}`,
+    section_id: c.section_id,
+    section: c.section,
+    line_id: c.line_id,
+    before: c.before,
+    after: c.after,
+    removed: c.removed,
+    saved: c.saved,
+    term_change_id: c.term_change_id,
+    reason: '句式整理：删掉不承载事实的修饰与冗余连接词，只删不增，事实与数字一字不动',
+  }));
 }
 
 export function rewriteResume({ jd_json, resume_text, strictness = 'strict', revise_instructions = [] }) {
@@ -309,7 +355,7 @@ export function rewriteResume({ jd_json, resume_text, strictness = 'strict', rev
   return {
     rewritten_resume: composeFromLayout(layout),
     layout,
-    suggestions: buildSuggestions(layout, fact_ledger, jd_json),
+    suggestions: [...buildSuggestions(layout, fact_ledger, jd_json), ...buildPhraseSuggestions(layout)],
     fact_ledger,
     missing_items,
     questions_for_user: [...new Set(questions_for_user)],

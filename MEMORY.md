@@ -2,27 +2,30 @@
 
 ## 项目：简历 × JD 对齐 Agent（D:\JDpreview）
 
-**当前状态（2026-11-30）**：v1.1.0。在 v1.0 规则引擎上加完「逐条采纳 + 版本库 + DOCX/PDF 导出」，99 用例全绿，浏览器 UI 走查通过。
+**当前状态（2026-12-01）**：v1.2.0。v1.1 的「逐条采纳 + 版本库 + DOCX/PDF」之上加了「句式整理」（只删不增、默认不采纳），110 用例全绿，Edge 真浏览器走查通过。
 
 - 启动：`node src/server.js` → http://127.0.0.1:3080（`PORT` 可改）
 - 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
-- 产品边界：改写只重排 + 白名单术语对齐，不自由重写；事实一致率一票否决；**用户手改同样过闸门**
-- 下一步：DOCX 富结构导入（保留排版）→ 模板层 → PPTX（大纲确认后生成，再做既有文件修改）
-- 路线文档：`docs/PLAN-求职材料工作台.md`（差距表 10 行 + P0 已完成 T1–T4 + P1 T5–T9 + P2 T10–T13，每项带验收标准）。下一轮从 T5（句子级重写建议）起。
+- 产品边界：改写只做「重排 + 白名单术语对齐 + 只删不增的句式整理」，不自由重写；事实一致率一票否决；**用户手改同样过闸门**
+- 下一步：T6 版本差异对比 → T7 DOCX 模板层 → T8 富结构导入 → T9 同义匹配 → P2（求职信/PPTX）
+- 路线文档：`docs/PLAN-求职材料工作台.md`（差距表 10 行 + P0 T1–T4 ✅ + P1 T5 ✅ / T6–T9 + P2，每项带验收标准）。下一轮从 T6 起。
 
-## v1.1 结构（改代码前先看这几处）
+## v1.2 结构（改代码前先看这几处）
 
 | 文件 | 职责 |
 |---|---|
 | `src/engine/rewrite.js` | 输出 `layout`（块/行，带稳定 id `L<原行号>`）+ `suggestions`（term/order 两类）+ `fact_ledger` |
-| `src/engine/compose.js` | `composeFromLayout` / `rebuildLedger` / `applyDecisions`：按 decisions 重拼，拒绝=回原文，手改=记 manual 账 |
+| `src/engine/phrase.js` | v1.2 句式整理：`tidyLine()` 只删不增 + `isDeletionOnly()` 自动校验；规则全部带上下文锚点 |
+| `src/engine/compose.js` | `composeFromLayout` / `rebuildLedger` / `applyDecisions`：按 decisions 重拼，拒绝=回原文，手改=记 manual 账，句式采纳=一行一条 phrase 账 |
 | `src/store.js` | `jds` 表 + `resume_versions` 表（存 resume_text/rewritten_text/decisions/gate/ledger） |
 | `src/export/zip.js` + `docx.js` | 自写 zip（deflate + 中央目录）+ 最小 OOXML（document/styles/rels/core） |
 | `public/print.html` | A4 打印版式，`@page` + `break-inside: avoid`，浏览器另存 PDF |
 | `public/app.js` | decisions 状态机（term/order/overrides）、`recompose` 调 `/api/compose`、版本库面板 |
 
 接口：`POST /api/compose`、`POST /api/export/docx`、`GET|POST /api/versions`、`GET /api/versions/:id`、`GET /api/versions/:id/docx`、`DELETE /api/versions/:id`、`DELETE /api/jds/:id`。
+
+decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phrase` **缺省=不采纳**（删字比换词重，要逐条点）；非空 `overrides` 最高优先。优先级链：手改 > 句式采纳 > 术语/排序 > 默认。
 
 ## 坑（别再踩）
 
@@ -35,6 +38,9 @@
 7. **拒绝 vs 手改的优先级（更正 2026-12-01）**：原写「拒绝时先清掉该行 override，否则手改文本会盖掉『拒绝』的语义」。实为服务端硬规则 **手改 > 采纳/拒绝 > 默认采纳**：两样同时提交时按用户文本走，且该行不再记任何 AI 账目（`compose.js` `rebuildLedger` 里非空 override 直接 `continue`）。前端在拒绝时清 override 仍然保留，但它不再是正确性的唯一保障。
 8. **puppeteer 新版没有 `page.waitForTimeout`**，自己写 sleep；且 `window.print()` 在自动化里会阻塞协议调用（打印页测试要 stub 掉）。
 9. **账目必须只记输出里真有的改动**：手改文本恰好等于原文时，旧代码会漏进术语分支，把该行术语改动记进账目 —— 稿子没变、账目却说改了。审查发现，已修（v1.1.1）。写这类分支时先用「输出用哪段文本」推一遍账目，别按 `if (改了吗)` 就地判断。
+10. **一行只记一条账**：句式整理生效后，术语项不能再单列 —— 它的 `after` 在最终稿里找不到，闸门 V1（`gate.js:38` 要求 `rewritten.includes(after)`）会误判「无依据」并 BLOCK。合并规则写在 `rebuildLedger` 里，`supersedes` 记被吞并的术语 id。
+11. **`phrase` 的默认语义与 term 相反**：term/order 缺省=采纳，phrase 缺省=不采纳。写 UI 或服务端新分支时别照抄 term 的判断，否则默认稿会变（v1.1 的「逐字节一致」用例会立刻挂）。
+12. **规则顺序有依赖**：句式规则必须先删「主要」再删「我」—— 否则「我主要负责」因 lookahead 看不到「负责」而漏删。改 `phrase.js` 的 RULES 顺序要跑 `tmp/smoke-phrase.mjs`。
 
 ## 发版纪律（用户 2026-12-01 定）
 
