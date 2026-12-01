@@ -8,6 +8,7 @@ const MIME = {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml',
   styles: 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml',
   core: 'application/vnd.openxmlformats-package.core-properties+xml',
+  header: 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml',
 };
 
 function xmlEscape(text) {
@@ -49,32 +50,79 @@ export function textToParagraphs(text) {
   return out.join('');
 }
 
-export function documentXml(text) {
+/**
+ * 三套排版预设。字段含义：
+ * size 是「半磅」（Word 的 w:sz 就是这么记的，21 = 10.5pt）；
+ * lineHeight 是行距的 1/240（300 = 1.25 倍）；margins 单位是 twip（1/20 磅）。
+ * 只动这几项，不动内容——模板不该改变写了什么。
+ */
+export const DOCX_TEMPLATES = {
+  plain: {
+    label: '朴素（默认）',
+    font: { ascii: 'Calibri', eastAsia: '等线' },
+    size: 21,
+    lineHeight: 300,
+    spacingAfter: 80,
+    margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 },
+    header: '',
+  },
+  compact: {
+    label: '紧凑（内容多时用）',
+    font: { ascii: 'Calibri', eastAsia: '微软雅黑' },
+    size: 20,
+    lineHeight: 276,
+    spacingAfter: 56,
+    margins: { top: 900, right: 900, bottom: 900, left: 900 },
+    header: '',
+  },
+  roomy: {
+    label: '舒展（带页眉）',
+    font: { ascii: 'Calibri', eastAsia: '宋体' },
+    size: 22,
+    lineHeight: 360,
+    spacingAfter: 120,
+    margins: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
+    header: '简历',
+  },
+};
+
+export function getDocxTemplate(name) {
+  return DOCX_TEMPLATES[name] ?? DOCX_TEMPLATES.plain;
+}
+
+export function documentXml(text, template) {
+  const tpl = template ?? DOCX_TEMPLATES.plain;
+  const m = tpl.margins;
+  // 只有带页眉的模板才引入 r: 命名空间和 headerReference，避免改动默认产物的字节
+  const nsR = tpl.header ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' : '';
+  const headerRef = tpl.header ? '\n      <w:headerReference w:type="default" r:id="rId2"/>' : '';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"${nsR}>
   <w:body>
     ${textToParagraphs(text)}
-    <w:sectPr>
+    <w:sectPr>${headerRef}
       <w:pgSz w:w="11906" w:h="16838"/>
-      <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="851" w:footer="992" w:gutter="0"/>
+      <w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="851" w:footer="992" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
 }
 
-function stylesXml() {
+function stylesXml(template) {
+  const tpl = template ?? DOCX_TEMPLATES.plain;
+  const f = tpl.font;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="等线" w:cs="Calibri"/>
-        <w:sz w:val="21"/><w:szCs w:val="21"/>
+        <w:rFonts w:ascii="${f.ascii}" w:hAnsi="${f.ascii}" w:eastAsia="${f.eastAsia}" w:cs="${f.ascii}"/>
+        <w:sz w:val="${tpl.size}"/><w:szCs w:val="${tpl.size}"/>
         <w:lang w:val="en-US" w:eastAsia="zh-CN"/>
       </w:rPr>
     </w:rPrDefault>
     <w:pPrDefault>
-      <w:pPr><w:spacing w:after="80" w:line="300" w:lineRule="auto"/></w:pPr>
+      <w:pPr><w:spacing w:after="${tpl.spacingAfter}" w:line="${tpl.lineHeight}" w:lineRule="auto"/></w:pPr>
     </w:pPrDefault>
   </w:docDefaults>
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
@@ -105,8 +153,9 @@ function stylesXml() {
  * @param {{text: string, title?: string, author?: string}} opts
  * @returns {Buffer} .docx
  */
-export function buildDocx({ text = '', title = '对齐版简历', author = '' } = {}) {
+export function buildDocx({ text = '', title = '对齐版简历', author = '', template = 'plain' } = {}) {
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const tpl = getDocxTemplate(template);
   const files = [
     {
       name: '[Content_Types].xml',
@@ -117,6 +166,7 @@ export function buildDocx({ text = '', title = '对齐版简历', author = '' } 
   <Override PartName="/word/document.xml" ContentType="${MIME.document}"/>
   <Override PartName="/word/styles.xml" ContentType="${MIME.styles}"/>
   <Override PartName="/docProps/core.xml" ContentType="${MIME.core}"/>
+  ${tpl.header ? '<Override PartName="/word/header1.xml" ContentType="' + MIME.header + '"/>' : ''}
 </Types>`,
     },
     {
@@ -132,10 +182,25 @@ export function buildDocx({ text = '', title = '对齐版简历', author = '' } 
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  ${tpl.header ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : ''}
 </Relationships>`,
     },
-    { name: 'word/document.xml', data: documentXml(text) },
-    { name: 'word/styles.xml', data: stylesXml() },
+    { name: 'word/document.xml', data: documentXml(text, tpl) },
+    { name: 'word/styles.xml', data: stylesXml(tpl) },
+    ...(tpl.header
+      ? [
+          {
+            name: 'word/header1.xml',
+            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p>
+    <w:pPr><w:jc w:val="right"/></w:pPr>
+    ${run(tpl.header)}
+  </w:p>
+</w:hdr>`,
+          },
+        ]
+      : []),
     {
       name: 'docProps/core.xml',
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

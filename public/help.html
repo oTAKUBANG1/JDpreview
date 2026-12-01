@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>使用说明 · 求职材料工作台</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>?</text></svg>" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="side">
+        <div class="logo">JD<em>preview</em></div>
+        <nav class="side-nav">
+          <a class="nav" href="/"><span>▦</span>项目总览</a>
+          <a class="nav" href="/resume.html"><span>▤</span>简历优化</a>
+          <a class="nav" href="/deck.html"><span>▣</span>PPT 制作</a>
+          <a class="nav" href="/pdf.html"><span>▧</span>PDF 材料</a>
+          <a class="nav on" href="/help.html"><span>?</span>使用说明</a>
+        </nav>
+        <div class="privacy" data-runtime>
+          <b>⌑ 隐私与本机数据</b>
+          全部数据存在本机 <code>data/jdpool.sqlite</code>，不加密、不上传。
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="top">
+          <span>JDpreview　/　求职材料工作台</span>
+          <span class="avatar">米</span>
+        </div>
+        <div class="head">
+          <div>
+            <div class="eyebrow">How it works</div>
+            <h1>使用说明</h1>
+            <div class="muted">三条流程怎么走、每个按钮干什么、哪些做不到。看完还有疑问就说明这里写得不够清楚。</div>
+          </div>
+          <span class="demo" data-runtime-badge>正在确认运行位置…</span>
+        </div>
+
+        <article class="card">
+          <div class="cardhead"><h2>一句话版本</h2></div>
+          <p class="muted" style="font-size:13px;line-height:1.9">
+            <b>简历</b>：粘 JD 和简历 → 分析 → 一条条决定采纳还是拒绝 → 导出。<br />
+            <b>PPT</b>：粘材料 → 生成大纲 → 改 → 生成并下载 PPTX。<br />
+            <b>PDF</b>：导入取文字 → 核对 → 送到上面两个工作区。
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="cardhead"><h2>简历优化</h2><span class="muted">/resume.html</span></div>
+          <div class="stage">
+            <span class="current">1 输入</span><span class="current">2 分析</span
+            ><span class="current">3 逐条确认</span><span>4 保存导出</span>
+          </div>
+          <div class="item">
+            <b>1. 两个框都填上</b>
+            <p>JD 可以粘贴、上传 PDF/DOCX、贴链接、截图识别。简历同理。导入的文字是<b>纯文本</b>：版式、表格、加粗都不会保留。</p>
+          </div>
+          <div class="item">
+            <b>2. 点「开始分析」</b>
+            <p>引擎会判断这份岗值不值得投、找出简历里能对上 JD 的证据、标出 JD 要但简历没有的。分析过程不发外部服务。</p>
+          </div>
+          <div class="item">
+            <b>3. 「逐条采纳」里一条条点</b>
+            <p>每一条都是「原文 → 建议」。可以采纳、拒绝，或者把建议改成你自己写的话。<b>手改的字也要过同一道闸门</b>——写进原文没有的数字或职责会被打回。句式整理是「删空话」，默认不采纳，要你逐条点。</p>
+          </div>
+          <div class="item">
+            <b>4. 保存、导出</b>
+            <p>「保存版本」把这一版存进本机，之后能在「版本库」里对比、导出、删除。「导出 DOCX」可以选排版模板（朴素 / 紧凑 / 舒展，舒展带页眉）。「打印 / PDF」走浏览器打印，在对话框里选「另存为 PDF」。</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="cardhead"><h2>PPT 制作</h2><span class="muted">/deck.html</span></div>
+          <div class="stage">
+            <span class="current">1 材料</span><span class="current">2 生成大纲</span
+            ><span class="current">3 编辑</span><span class="current">4 质检</span><span>5 生成并下载</span>
+          </div>
+          <div class="item">
+            <b>1. 放材料</b>
+            <p>粘大纲草稿、会议纪要，或导入 PDF/DOCX/截图。<b>没有材料就不会生成</b>——系统只从你给的文字里抽取，不替你编内容。</p>
+          </div>
+          <div class="item">
+            <b>2. 选页面结构，点「生成大纲」</b>
+            <p>
+              <b>完整</b>：封面 + 目录 + 每节的章节过渡页 + 内容页 + 结尾页。<br />
+              <b>只要内容页</b>：跳过上面那些结构页。<br />
+              封面标题用你填的演示标题，目录列的是各节标题，章节页就是节名——<b>没有一个字是新加的</b>；结尾页标题留空，你自己填。
+            </p>
+          </div>
+          <div class="item">
+            <b>3. 改大纲</b>
+            <p>标题、要点、加删页、上下移、改节名都能直接改，右边预览会跟着变。每页下方标了「材料第几行」，能回原文核对。</p>
+          </div>
+          <div class="item">
+            <b>4. 看质量检查</b>
+            <p>只报告问题，不会自动改：标题为空、要点超过 6 条、单条超过 60 字、这一页有重复要点。</p>
+          </div>
+          <div class="item">
+            <b>5. 点「生成并下载 PPTX」</b>
+            <p>
+              <b>一个动作两件事</b>：下载 .pptx 文件，同时把这份大纲存进本机的「我的演示」。
+              所以不需要再单独点「保存」——你随时能在总览或「我的演示」里把它重新打开接着改。
+              如果只下载成功、存档失败，界面会明确告诉你「没存到本机」。
+            </p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="cardhead"><h2>PDF 材料</h2><span class="muted">/pdf.html</span></div>
+          <div class="item">
+            <b>导入 → 核对 → 送出去</b>
+            <p>
+              拖入 PDF（或选 DOCX / 截图），本机提取出文字，直接显示在框里给你改。
+              核对完点「送往简历优化」或「送往 PPT 制作」，文字会带过去填好。
+              带入的内容要等你真的分析 / 生成成功之后才会清掉，所以中途刷新不会丢。
+            </p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="cardhead"><h2>这些功能和按钮的准确含义</h2></div>
+          <table>
+            <thead><tr><th>按钮 / 标记</th><th>它到底做了什么</th></tr></thead>
+            <tbody>
+              <tr><td>开始分析</td><td>跑一遍 JD 解析 → 证据匹配 → 改写 → 闸门，结果不自动保存简历版本（JD 默认匿名入池，可取消勾选）</td></tr>
+              <tr><td>采纳 / 拒绝</td><td>只影响这一条建议。拒绝 = 这一行回到原文措辞</td></tr>
+              <tr><td>手改</td><td>直接改那一行的最终文本；提交时同样过闸门，新增数字会被拦</td></tr>
+              <tr><td>保存版本</td><td>存进本机数据库：原文 + 你的决定 + 闸门结果。回滚靠重新拼装，不是复制文本</td></tr>
+              <tr><td>版本对比</td><td>只读。默认拿原简历当基线，也能选另一版。点编号跳到对应账目</td></tr>
+              <tr><td>导出 DOCX</td><td>生成本地文件下载，<b>不</b>存版本</td></tr>
+              <tr><td>生成并下载 PPTX</td><td>下载文件 <b>并且</b> 存一份草稿到本机</td></tr>
+              <tr><td>质检</td><td>只报告，不改任何文字</td></tr>
+              <tr><td>账目编号 C01 / P01 / M01</td><td>C=术语对齐、P=句式整理、M=你手改的。改动都能指回一条账</td></tr>
+            </tbody>
+          </table>
+        </article>
+
+        <article class="card">
+          <div class="cardhead"><h2>做不到的部分（先说清楚，省得你试半天）</h2><span class="tag warn">能力边界</span></div>
+          <table>
+            <thead><tr><th>想做的事</th><th>为什么做不到</th></tr></thead>
+            <tbody>
+              <tr><td>打开一份现成 PPTX 无损编辑</td><td>要做版式解析和形状树重建，短期做不了。现在的 PPTX 是<b>重新排版导出</b>，不是对已有文件做保真解析</td></tr>
+              <tr><td>PDF 导入后保留版式 / 表格 / 双栏</td><td>只取文字层。扫描件没有文字层，得另走截图 OCR</td></tr>
+              <tr><td>列出「我导出过的文件」</td><td>浏览器不给网页枚举本地目录的权限，这是限制，不是没做</td></tr>
+              <tr><td>一键清空所有本机数据</td><td>还没做。目前只能停服务后手删 <code>data/jdpool.sqlite</code>（含 -wal / -shm）</td></tr>
+              <tr><td>服务端直接生成 PDF</td><td>要引第三方排版引擎 + 内嵌中文字体，和「零依赖、克隆下来就能跑」冲突；现在走浏览器打印</td></tr>
+              <tr><td>任意岗位都能匹配准</td><td>词库偏互联网 / 产品岗位，通信、制造等领域的同义词覆盖不足。同义匹配还没做</td></tr>
+            </tbody>
+          </table>
+        </article>
+
+        <article class="card">
+          <div class="cardhead"><h2>数据在哪</h2></div>
+          <p class="muted" style="font-size:13px;line-height:1.9">
+            简历原文、版本、PPT 演示、JD 池都在本机 <code>data/jdpool.sqlite</code>，不加密、不设访问控制。
+            导出的 DOCX / PPTX / PDF 在你自己的下载目录，这个工具管不到。
+            唯一的出网动作是你主动贴链接时抓取那一页；没有模型、没有遥测。
+            服务默认只监听 127.0.0.1，别直接暴露到公网。
+          </p>
+        </article>
+
+        <footer>
+          <span>先读懂边界，再谈效果 · 本地运行</span>
+          <span>v1.5 · 使用说明</span>
+        </footer>
+      </main>
+    </div>
+
+    <script type="module">
+      import { applyRuntime } from '/runtime.js';
+      applyRuntime();
+    </script>
+  </body>
+</html>

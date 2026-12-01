@@ -16,10 +16,17 @@
           <a class="nav" href="/resume.html"><span>▤</span>简历优化</a>
           <a class="nav" href="/deck.html"><span>▣</span>PPT 制作</a>
           <a class="nav on" href="/pdf.html"><span>▧</span>PDF 材料</a>
+          <a class="nav" href="/help.html"><span>?</span>使用说明</a>
         </nav>
         <div class="privacy">
-          <b>⌑ 解析在本机</b>
-          抽取文字用的是随仓库打包的 pdf.js / tesseract，文件和文字都不发往任何服务。
+          <div data-runtime>
+            <b>⌑ 隐私与本机数据</b>
+            全部数据存在本机 <code>data/jdpool.sqlite</code>，不加密、不上传。
+          </div>
+          <div class="privacy-extra">
+            <b>⌑ 解析在本机</b>
+            抽取文字用的是随仓库打包的 pdf.js / tesseract，解析过程不经过服务端。
+          </div>
         </div>
       </aside>
 
@@ -34,7 +41,7 @@
             <h1>PDF 材料</h1>
             <div class="muted">先提取，再人工核对，然后送往简历或 PPT 工作区</div>
           </div>
-          <span class="demo">本地解析 · 文件不出机器</span>
+          <span class="demo" data-runtime-badge>正在确认运行位置…</span>
         </div>
 
         <div class="cols">

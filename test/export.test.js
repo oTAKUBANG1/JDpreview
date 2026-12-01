@@ -7,6 +7,7 @@ import { buildDocx } from '../src/export/docx.js';
 import { openStore } from '../src/store.js';
 import { createApp } from '../src/server.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
+import { readZipEntries } from './zipreader.js';
 
 function readZipEntry(buf, name) {
   let off = 0;
@@ -268,4 +269,53 @@ test('接口：删除岗位池里的 JD（数据保护）', async () => {
     const again = await fetch(`${base}/api/jds/${analyzed.jd_id}`, { method: 'DELETE' });
     assert.equal(again.status, 404);
   });
+});
+
+// —— v1.5 DOCX 排版模板 ——
+test('三套模板产出不同的 XML：字体、字号、页边距确实变了', () => {
+  const text = '张三\n## 经历\n- 一条\n- 两条';
+  const read = (tpl) => {
+    const buf = buildDocx({ text, template: tpl });
+    const files = readZipEntries(buf);
+    return {
+      size: buf.length,
+      styles: files.get('word/styles.xml').toString('utf8'),
+      doc: files.get('word/document.xml').toString('utf8'),
+      names: [...files.keys()],
+    };
+  };
+  const plain = read('plain');
+  const compact = read('compact');
+  const roomy = read('roomy');
+
+  assert.notEqual(plain.styles, compact.styles, '字体/字号/行距必须不同');
+  assert.notEqual(compact.styles, roomy.styles);
+  assert.ok(compact.styles.includes('微软雅黑'), '紧凑用雅黑');
+  assert.ok(roomy.styles.includes('宋体'), '舒展开宋体');
+  assert.ok(plain.styles.includes('等线'), '默认仍是等线（不动老口径）');
+
+  assert.ok(plain.doc.includes('w:top="1134"'));
+  assert.ok(compact.doc.includes('w:top="900"'), '紧凑页边距更窄');
+  assert.ok(roomy.doc.includes('w:top="1440"'), '舒展页边距更宽');
+
+  // 只有带页眉的模板才多出 header 部件
+  assert.equal(plain.names.some((n) => n.includes('header1.xml')), false);
+  assert.equal(roomy.names.some((n) => n.includes('header1.xml')), true);
+  assert.ok(roomy.doc.includes('w:headerReference'), '页眉必须在 sectPr 里被引用');
+  const rels = readZipEntries(buildDocx({ text, template: 'roomy' })).get('word/_rels/document.xml.rels').toString('utf8');
+  assert.ok(rels.includes('header1.xml'));
+});
+
+test('不传模板时行为与旧版一致（默认 plain）', () => {
+  const text = '张三\n## 经历\n- 一条';
+  const a = buildDocx({ text });
+  const b = buildDocx({ text, template: 'plain' });
+  assert.equal(a.length, b.length);
+  assert.deepEqual(readZipEntries(a).get('word/document.xml'), readZipEntries(b).get('word/document.xml'));
+});
+
+test('未知模板名退回默认，不报错也不产出坏文件', () => {
+  const buf = buildDocx({ text: '张三', template: 'evil<script>' });
+  assert.ok(readZipEntries(buf).has('word/document.xml'));
+  assert.ok(!readZipEntries(buf).get('word/document.xml').toString('utf8').includes('evil'));
 });

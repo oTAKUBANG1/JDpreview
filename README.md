@@ -1,4 +1,4 @@
-# 求职材料工作台（v1.4）
+# 求职材料工作台（v1.5）
 
 > 两条独立工作流共享一个本地工作台：**简历 × JD 对齐** 和 **PPT 制作**，外加一个 **PDF 材料**入口。
 > 简历侧已闭环（分析 → 逐条采纳 → 版本 → 差异对比 → DOCX / PDF）；PPT 侧首期完成（材料 → 大纲 → 页面 → 质检 → PPTX）。
@@ -26,11 +26,12 @@ node src/server.js
 | 简历优化 | `/resume.html` | 分析、逐条采纳、版本、差异对比、导出 |
 | PPT 制作 | `/deck.html` | 材料 → 大纲 → 页面 → 质检 → PPTX |
 | PDF 材料 | `/pdf.html` | 导入 PDF 取文字，核对后送往简历或 PPT |
+| 使用说明 | `/help.html` | 三条流程、每个按钮的真实含义、哪些做不到 |
 
 也可以直接看演示：`http://127.0.0.1:3080/resume.html?demo=1`（自动填示例并跑一遍）。
 
 ```bash
-node test/all.js   # 146 个用例（含 15 份真实简历 + 4 段真实 JD 回归）
+node test/all.js   # 163 个用例（含 15 份真实简历 + 4 段真实 JD 回归）
 python scripts/verify-pptx.py 导出的文件.pptx   # 第三方库独立复读（人工验收用）
 ```
 
@@ -62,9 +63,10 @@ python scripts/verify-pptx.py 导出的文件.pptx   # 第三方库独立复读�
 |---|---|---|
 | 材料 | 粘贴大纲草稿 / 会议纪要；或导入 PDF、DOCX、截图 OCR（全本机） | 没有材料就不生成——直接报错，不脑补 |
 | 大纲 | 按 `#`/`##`、中文序号、「短行 + 列表项」三种依据分节，每条要点一行 | 只做去标记、压句（按标点截断，结果是原文前缀）、分页 |
+| 页面结构 | 「完整」= 封面 + 目录 + 每节章节页 + 内容页 + 结尾；「只要内容页」跳过 | 封面用你填的标题、目录用节名，一个字都不新加 |
 | 编辑 | 改标题、改要点、加删页、调序、加节、换模板 / 画幅 | 改的是大纲 JSON，不碰渲染结果 |
 | 质检 | 空标题、要点超量（>6）、要点过长（>60 字）、重复要点、节过长、总页数超限 | **只报告，不自动改写** |
-| 导出 | PPTX（可继续在 PowerPoint / WPS 编辑文字和版式）、打印 / PDF（A4 横向讲义） | 版式重排导出，不承诺第三方 PPTX 保真 |
+| 导出 | 「生成并下载 PPTX」= 下载文件 + 自动存草稿；打印 / PDF 是 A4 横向讲义 | 版式重排导出，不承诺第三方 PPTX 保真 |
 
 PPT 的数据存在 `decks` 表，和 `resume_versions` 完全分开：PPT 不读简历，简历也不读 PPT。两条流只在「工作台导航」这一层共享。
 
@@ -72,8 +74,8 @@ PPT 的数据存在 `decks` 表，和 `resume_versions` 完全分开：PPT 不�
 
 | 方式 | 用法 | 说明 |
 |---|---|---|
-| DOCX | 「导出 DOCX」按钮 / `POST /api/export/docx` | 手写最小 OOXML，零依赖；标题层级、条目缩进正常，WPS/Word 可继续编辑 |
-| PPTX | 「导出 PPTX」按钮 / `POST /api/decks/pptx` | 手写最小 OOXML（presentation + master + layout + theme 四件套），复用同一个 zip 写盘器 |
+| DOCX | 「导出 DOCX」按钮 / `POST /api/export/docx` | 手写最小 OOXML，零依赖；可选三套排版模板（朴素 / 紧凑 / 舒展，舒展带页眉） |
+| PPTX | 「生成并下载 PPTX」/ `POST /api/decks/pptx` | 手写最小 OOXML（presentation + master + layout + theme 四件套）；**下载的同时存一份草稿到本机** |
 | PDF | 「打印 / PDF」→ 浏览器打印对话框 → 另存为 PDF | 简历 A4 纵向、PPT A4 横向讲义；不做服务端套版，所见即所印 |
 
 ## 用户档案与匹配矩阵

@@ -20,6 +20,15 @@ import { previewJd } from './preview.js';
 import { SAMPLE_JD, SAMPLE_RESUME, TRAP_JD, TRAP_RESUME } from './samples.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../public', import.meta.url)));
+
+// 监听地址决定「数据是不是只在这台机器上」这句话成不成立，所以它是运行时事实，不是文案常量。
+// 默认只监听回环；`HOST=0.0.0.0` 会让服务在局域网/公网可达 —— 那时前端不许再说「数据不出机器」。
+const DEFAULT_HOST = process.env.HOST ?? '127.0.0.1';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '::ffff:127.0.0.1']);
+
+export function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.has(String(host ?? '').trim());
+}
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -95,11 +104,20 @@ async function serveStatic(res, urlPath) {
 
 export function createApp(options = {}) {
   const store = options.store ?? openStore();
+  const bindHost = options.host ?? DEFAULT_HOST;
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        return json(res, 200, { ok: true, version: '1.4.0' });
+        return json(res, 200, {
+          ok: true,
+          version: '1.5.0',
+          // 运行位置：前端据此决定要不要说「数据不出机器」
+          bind: bindHost,
+          local_only: isLoopbackHost(bindHost),
+          // 出网能力也如实报：现在只有用户主动贴链接时才会抓那一页，没有外部模型
+          outbound: { link_import: true, external_model: false },
+        });
       }
       if (req.method === 'GET' && url.pathname === '/api/samples') {
         return json(res, 200, {
@@ -201,7 +219,11 @@ export function createApp(options = {}) {
         const text = String(body.text ?? '');
         if (!text.trim()) return json(res, 422, { ok: false, error: '没有可导出的简历内容' });
         const title = String(body.title ?? '对齐版简历');
-        const buf = buildDocx({ text, title });
+        const buf = buildDocx({
+          text,
+          title,
+          template: String(body.template ?? 'plain'),
+        });
         return attachment(res, buf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
       }
 
@@ -292,6 +314,7 @@ export function createApp(options = {}) {
         const result = outlineFromMaterial({
           title: String(body.title ?? ''),
           material: String(body.material ?? ''),
+          pageTemplate: body.pageTemplate === 'simple' ? 'simple' : 'full',
         });
         if (!result.ok) return json(res, 422, { ok: false, error: result.error });
         return json(res, 200, {
@@ -374,8 +397,15 @@ export function createApp(options = {}) {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = Number(process.env.PORT ?? 3080);
-  const host = process.env.HOST ?? '127.0.0.1';
-  createApp().listen(port, host, () => {
-    console.log(`简历 × JD 对齐 Agent 已启动: http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`);
+  const host = DEFAULT_HOST;
+  createApp({ host }).listen(port, host, () => {
+    console.log(`求职材料工作台已启动: http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`);
+    if (!isLoopbackHost(host)) {
+      // 别让人以为这是「本地工具」：它已经能被别的机器访问，而且没有鉴权
+      console.warn(
+        `⚠ 正在监听 ${host}：其他机器可以访问本服务，而它没有鉴权、没有 HTTPS。\n` +
+          '  只适合单人可信环境；对外暴露前请先补鉴权，或改回 HOST=127.0.0.1。',
+      );
+    }
   });
 }

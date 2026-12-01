@@ -113,3 +113,53 @@ test('两套模板产出的文件不同，但结构一致', () => {
   );
   assert.ok(accent.get('ppt/slides/slide1.xml').toString('utf8').includes('Accent Bar'));
 });
+
+// —— v1.5 页面类型 ——
+test('封面 / 目录 / 章节 / 结尾 各出一套版式，不是同一个模板套到底', () => {
+  const deck = outlineFromMaterial({
+    title: '季度复盘',
+    material: '## 背景\n一句话背景\n## 计划\n一句话计划',
+  }).deck;
+  const entries = readZipEntries(buildPptx(deck));
+  const slides = [...entries.keys()]
+    .filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
+    .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]))
+    .map((n) => entries.get(n).toString('utf8'));
+
+  assert.equal(slides.length, deck.total_pages);
+  const types = deck.pages.map((p) => p.type);
+  assert.deepEqual(types, ['cover', 'toc', 'section', 'content', 'section', 'content', 'end']);
+
+  const cover = slides[0];
+  assert.ok(cover.includes('Cover Title'), '封面用封面版式');
+  assert.ok(cover.includes('季度复盘'));
+  const toc = slides[1];
+  assert.ok(toc.includes('Toc List'), '目录页是清单版式，不是要点版式');
+  const section = slides[2];
+  assert.ok(section.includes('Section Title'));
+  assert.ok(!section.includes('Content 2'), '章节页不该有正文框');
+  const content = slides[3];
+  assert.ok(content.includes('Content 2'), '内容页保留标题+要点');
+  const end = slides.at(-1);
+  assert.ok(end.includes('End Title'));
+});
+
+test('封面副标题会写进封面，空副标题不生成多余文本框', () => {
+  const deck = outlineFromMaterial({ title: 'T', material: '## A\nx' }).deck;
+  const withSub = readZipEntries(buildPptx({ ...deck, subtitle: '汇报人：张三' }));
+  assert.ok(withSub.get('ppt/slides/slide1.xml').toString('utf8').includes('汇报人：张三'));
+
+  const withoutSub = readZipEntries(buildPptx({ ...deck, subtitle: '' }));
+  assert.ok(!withoutSub.get('ppt/slides/slide1.xml').toString('utf8').includes('Cover Subtitle'));
+});
+
+test('目录页条数跟着节数走，不受每页 6 条限制', () => {
+  const lines = [];
+  for (let i = 0; i < 8; i += 1) {
+    lines.push(`## 第 ${i + 1} 节`);
+    lines.push(`内容 ${i + 1}`);
+  }
+  const deck = outlineFromMaterial({ title: 'T', material: lines.join('\n') }).deck;
+  const toc = deck.pages.find((p) => p.type === 'toc');
+  assert.equal(toc.bullets.length, 8, '8 个节，目录就该有 8 条');
+});

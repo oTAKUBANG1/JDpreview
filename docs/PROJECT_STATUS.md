@@ -9,9 +9,9 @@
 | 产品 | 求职材料工作台（简历 × JD 对齐 + PPT 制作 + PDF 材料，离线规则版） |
 | 形态 | 本地 Web：Node 零依赖 HTTP + 原生前端；四页面共享左侧栏 |
 | 路径 | `D:\JDpreview` |
-| 版本 | v1.4.0（2026-12-01，采纳评审 UI 原型：四页外壳 + PDF 材料页） |
+| 版本 | v1.5.0（2026-12-01，页面类型模板 / DOCX 排版模板 / 导出合一 / 使用说明） |
 | 运行 | `node src/server.js` → `http://127.0.0.1:3080`（`/` 总览 · `/resume.html` · `/deck.html` · `/pdf.html`） |
-| 测试 | `node test/all.js`（146 用例） |
+| 测试 | `node test/all.js`（163 用例） |
 | 依赖 | 无运行时第三方依赖；Node ≥ 20 |
 
 ## 页面结构（v1.4）
@@ -22,6 +22,7 @@
 | 简历优化 | `public/resume.html` | `app.js` | 原简历工作流，业务代码未改 |
 | PPT 制作 | `public/deck.html` | `deck.js` | 材料 → 大纲 → 页面 → 质检 → PPTX |
 | PDF 材料 | `public/pdf.html` | `pdf.js` | 导入取文字 → 核对 → 送往简历/PPT（`sessionStorage` 交接） |
+| 使用说明 | `public/help.html` | 内联 | 三条流程、按钮语义、能力边界 |
 
 外壳共用 `styles.css`（浅色 + 230px 侧栏；850px 收图标、640px 收顶栏）。业务类名全部保留，所以脚本不受换皮影响。
 

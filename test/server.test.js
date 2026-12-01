@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createApp } from '../src/server.js';
+import { createApp, isLoopbackHost } from '../src/server.js';
 import { openStore } from '../src/store.js';
 import { parseJD } from '../src/engine/jdParse.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
@@ -23,7 +23,13 @@ test('健康检查与页面可访问', async () => {
   await withServer(async (base) => {
     const health = await fetch(`${base}/api/health`);
     assert.equal(health.status, 200);
-    assert.equal((await health.json()).ok, true);
+    const data = await health.json();
+    assert.equal(data.ok, true);
+    // 运行位置是运行时事实：前端据此决定能不能说「数据不出机器」
+    assert.equal(typeof data.bind, 'string');
+    assert.equal(data.local_only, true, '默认监听 127.0.0.1，应报本地');
+    assert.equal(data.outbound.external_model, false);
+    assert.equal(data.outbound.link_import, true);
 
     // 首页是项目总览；简历工作流在 /resume.html
     const home = await fetch(`${base}/`);
@@ -31,6 +37,9 @@ test('健康检查与页面可访问', async () => {
     const homeHtml = await home.text();
     assert.match(homeHtml, /项目总览/);
     assert.match(homeHtml, /求职材料工作台/);
+    // 文案不许写死：必须留一个给 runtime.js 填的位
+    assert.match(homeHtml, /data-runtime-badge/);
+    assert.doesNotMatch(homeHtml, /本地运行 · 数据不出机器/, '写死的「本地运行」文案必须去掉');
     for (const href of ['/resume.html', '/deck.html', '/pdf.html']) {
       assert.ok(homeHtml.includes(`href="${href}"`), `总览侧栏缺少 ${href}`);
     }
@@ -40,6 +49,7 @@ test('健康检查与页面可访问', async () => {
     const resumeHtml = await resume.text();
     assert.match(resumeHtml, /简历优化/);
     assert.match(resumeHtml, /id="jd"/);
+    assert.match(resumeHtml, /data-runtime/);
 
     for (const name of ['/deck.html', '/pdf.html']) {
       const res = await fetch(`${base}${name}`);
@@ -51,12 +61,34 @@ test('健康检查与页面可访问', async () => {
     assert.equal(css.status, 200);
     assert.match(css.headers.get('content-type'), /text\/css/);
 
-    for (const js of ['/home.js', '/pdf.js', '/app.js', '/deck.js']) {
+    for (const js of ['/home.js', '/pdf.js', '/app.js', '/deck.js', '/runtime.js']) {
       const res = await fetch(`${base}${js}`);
       assert.equal(res.status, 200, `${js} 取不到`);
       assert.match(res.headers.get('content-type'), /javascript/);
     }
   });
+});
+
+test('监听非回环地址时，health 必须报 local_only=false', async () => {
+  // 这一条防的是 v1.4 那个坑：部署到云上还说「数据不出机器」
+  await withServer(
+    async (base) => {
+      const data = await (await fetch(`${base}/api/health`)).json();
+      assert.equal(data.bind, '0.0.0.0');
+      assert.equal(data.local_only, false, '监听 0.0.0.0 时不能自称本地');
+    },
+    { host: '0.0.0.0' },
+  );
+  for (const [host, want] of [
+    ['127.0.0.1', true],
+    ['localhost', true],
+    ['::1', true],
+    ['0.0.0.0', false],
+    ['::', false],
+    ['192.168.1.9', false],
+  ]) {
+    assert.equal(isLoopbackHost(host), want, host);
+  }
 });
 
 test('分析接口返回完整交付结构', async () => {

@@ -2,18 +2,28 @@
 
 ## 项目：简历 × JD 对齐 Agent（D:\JDpreview）
 
-**当前状态（2026-12-01）**：v1.4.0。v1.3 的三件事（版本差异对比 / PPT 首期 / PDF 首期）之上，采纳评审给的 UI 原型做了**工作台外壳**：浅色 + 左侧栏 + 四页面（总览 / 简历 / PPT / PDF），首页从简历页变成总览。146 用例全绿，Edge 七场景走查通过。
+**当前状态（2026-12-01）**：v1.5.0。v1.4 的四页外壳之上，用真实简历跑了一遍并修掉三个真问题，再按反馈补了 PPT 页面类型模板、DOCX 排版模板、导出合一、使用说明页。163 用例全绿，Edge 两轮走查通过（含 0.0.0.0 部署文案、PDF→PPT 交接、刷新不丢）。
 
 - 启动：`node src/server.js` → http://127.0.0.1:3080
-  - `/` 项目总览 · `/resume.html` 简历优化 · `/deck.html` PPT 制作 · `/pdf.html` PDF 材料
+  - `/` 项目总览 · `/resume.html` 简历优化 · `/deck.html` PPT 制作 · `/pdf.html` PDF 材料 · `/help.html` 使用说明
   - 演示：`/resume.html?demo=1`（自动填示例跑一遍）
-- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）
+- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 163 条
 - 人工验收辅助：`python scripts/verify-pptx.py <文件>`（第三方库复读，不等于真机打开）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
 - UI 设计源：`D:\project-demo\jdpreview-design\WORKBENCH-UI原型.html`（评审产出，只作参考，不入库到 JDpreview）
 - 产品边界：简历侧只做「重排 + 白名单术语对齐 + 只删不增的句式整理」，不自由重写；事实一致率一票否决；**用户手改同样过闸门**。PPT 侧**大纲只从用户材料抽取，没有材料就不生成**。
 - 下一步：D7 一键清空本机数据 → T7 DOCX 模板层 → T8 富结构导入 → T9 同义匹配 → T14 PPTX 导入（需真机验收才改口径）
 - 路线文档：`docs/PLAN-求职材料工作台.md`；范围与阶段：`docs/SCOPE-产品工作区.md`
+
+## v1.5 数据结构与规则（改 PPT 先看这里）
+
+| 位置 | 规则 |
+|---|---|
+| `src/deck/outline.js` | `deck.pages[]` 扁平数组，每页带 `type`（cover/toc/section/content/end）和 `section_title`；`sections` 只存节名，从页面推导；`normalizeDeck` 兼容旧的 `sections[].pages[]` |
+| `src/export/pptx.js` | 按 type 出不同版式：封面居中大标题、目录无项目符号清单、章节页只有大标题、结尾页干净收尾 |
+| `src/export/docx.js` | `DOCX_TEMPLATES` 三套（plain/compact/roomy），只改字体/字号/行距/页边距/页眉，不改内容；plain 必须与旧输出字节一致 |
+| `public/runtime.js` | 按 `/api/health` 的 `bind`/`local_only` + `location.hostname` 出三套运行位置文案；**任何页面都不许写死「数据不出机器」** |
+| 草稿与交接 | `localStorage['jdpreview:draft:*']` 存输入框；`sessionStorage['jdpreview:handoff']` 存跨页交接，**生成/分析成功后才删**，「清空」要连草稿一起清 |
 
 ## v1.4 外壳结构（改前端先看这里）
 
@@ -74,7 +84,11 @@ decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phra
 16. **排序在文本 diff 里表现为「删一处 + 加一处」**：内容一样的行被搬动位置，LCS 只能表达成一删一加。`pairMoves()` 把文本相同的一删一加认成 move，否则会报「找不到账目的新增」（这不是 bug，是 diff 的表达能力问题，要在归因层补）。orphan 只在 add/change 里统计，move 不算。
 17. **结构变了要重跑质检**：加删页/加节之后 `renderAll()` 必须 `scheduleCheck()`，否则面板还显示上一版的 PASS（真实踩过）。同理，质检要「只报不改」——`normalizeDeck` 不许压句，手写的长句只在质检里提示，不能被系统悄悄截断。
 18. **改 UTF-8 源码别用 PowerShell 管道**：`Get-Content -Raw | -replace | Set-Content` 会按本机 ANSI 写回，中文直接变乱码且 `read` 工具报 `invalid UTF-8`（v1.3 期间真踩过一次，重写文件才恢复）。更阴的是 `Set-Content -Encoding UTF8` 还会给 `package.json` 加 BOM，`JSON.parse` 直接报 `Unexpected token '﻿'`。改源码只用 `edit` / `write` 工具。
-19. **审查包的「接口变化」要对正则转义宽容**：`server.js` 的路由常写成 `/^\/api\/versions\/(\d+).../`，字面量过滤器 `/\/api\//` 一条都抓不到（`\/api\` 里没有 `/api/` 子串）。要写成 `/\\?\/api[\\/(]/` —— 注意字符类里反斜杠必须写 `\\`，写成 `[\/(]` 只匹配 `/` 和 `(`（这次连修两遍才对，两遍都记在 git log 里）。
+19. **真实 PDF 会把汉字映射到康熙部首区**：某份真实简历里「重庆邮电大学」的「大」码位是 U+2F24（KANGXI RADICAL BIG），看着一样但和 U+5927 不是同一个字符，196 处，词库匹配全失配。导入后必须过 `normalizeImportedText()`（定向 NFKC + 4 条手写简体部首映射）。**不要用全量 NFKC**：它会把全角冒号改成半角，等于改用户原文。
+20. **规范变了要同步改测试，别只改代码**：v1.5 把大纲从 `sections[].pages[]` 改成扁平 `pages[]`，13 条测试全挂。结构变动时先跑一遍 `node test/all.js` 看影响面，比逐个猜快得多。
+21. **前端测试别用 JS 直接赋 `value`**：`el.value = 'x'` 不触发 `input` 事件，草稿逻辑测不出来，会得出「功能坏了」的错误结论。用 `page.type()` 走真实输入路径。
+22. **服务端收参数要跑一遍端到端**：v1.5 前端传了 `pageTemplate`，服务端没接，界面选了「只要内容页」却一直出完整结构。单测覆盖了引擎、接口覆盖了形状，唯独漏了「前端传的字段服务端认不认」。
+23. **审查包的「接口变化」要对正则转义宽容**：`server.js` 的路由常写成 `/^\/api\/versions\/(\d+).../`，字面量过滤器 `/\/api\//` 一条都抓不到（`\/api\` 里没有 `/api/` 子串）。要写成 `/\\?\/api[\\/(]/` —— 注意字符类里反斜杠必须写 `\\`，写成 `[\/(]` 只匹配 `/` 和 `(`（这次连修两遍才对，两遍都记在 git log 里）。
 
 ## 发版纪律（用户 2026-12-01 定）
 

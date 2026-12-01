@@ -15,6 +15,18 @@ export const LIMITS = {
   maxSections: 12,
 };
 
+// 页面类型：封面 / 目录 / 章节过渡 / 内容 / 结尾
+export const PAGE_TYPES = ['cover', 'toc', 'section', 'content', 'end'];
+export const PAGE_TYPE_LABEL = {
+  cover: '封面',
+  toc: '目录',
+  section: '章节',
+  content: '内容',
+  end: '结尾',
+};
+// 结构页：文字由模板给（封面=演示标题、目录=节名、章节页=节名），本来就不带要点
+const STRUCT_ONLY_PAGES = new Set(['cover', 'section', 'end']);
+
 /** 去掉材料里的排版标记，只留内容本身 */
 export function cleanLine(raw) {
   return String(raw ?? '')
@@ -76,7 +88,7 @@ function newId(prefix, index) {
  * @param {{title?:string, material:string}} input
  * @returns {{ok:true, deck:object, notes:string[]} | {ok:false, error:string}}
  */
-export function outlineFromMaterial({ title = '', material = '' } = {}) {
+export function outlineFromMaterial({ title = '', material = '', pageTemplate = 'full' } = {}) {
   const rawLines = String(material ?? '').split('\n');
   const lines = rawLines
     .map((raw, index) => ({ raw, index: index + 1 }))
@@ -132,6 +144,7 @@ export function outlineFromMaterial({ title = '', material = '' } = {}) {
       const bullets = chunk.map((item) => clipText(item.text));
       pages.push({
         id: '',
+        type: 'content',
         title: pages.length === 0 ? sec.title : `${sec.title}（续）`,
         bullets,
         source_lines: chunk.map((item) => item.source_line),
@@ -157,6 +170,9 @@ export function outlineFromMaterial({ title = '', material = '' } = {}) {
   const trimmed = out.filter((sec) => sec.pages.length);
   if (trimmed.length < out.length) notes.push(`总页数超过 ${LIMITS.maxPages} 页，超出的已略去`);
 
+  const mode = pageTemplate === 'simple' ? 'simple' : 'full';
+  const pages = mode === 'full' ? withStructurePages(trimmed, deckTitle) : flattenSections(trimmed);
+
   return {
     ok: true,
     notes,
@@ -165,10 +181,53 @@ export function outlineFromMaterial({ title = '', material = '' } = {}) {
       subtitle: '',
       template: 'plain',
       aspect: '16:9',
-      sections: trimmed,
+      pageTemplate: mode,
+      sections: trimmed.map((s) => ({ title: s.title })),
+      pages,
       source: { chars: String(material).length, lines: lines.length },
     }),
   };
+}
+
+/** simple：只有内容页，按节顺序平铺 */
+function flattenSections(sections) {
+  const pages = [];
+  for (const sec of sections) {
+    for (const page of sec.pages) {
+      pages.push({ ...page, section_title: sec.title });
+    }
+  }
+  return pages;
+}
+
+/**
+ * full：封面 + 目录 + （每节：章节页 + 内容页）+ 结尾。
+ *
+ * 这几页的文字来源要说清楚，不能算「编造」但也不能含糊：
+ * - 封面标题 = 你自己填的演示标题；副标题默认空，留给你写
+ * - 目录 = 各节标题，一个字都没新加
+ * - 章节页 = 该节标题
+ * - 结尾页标题留空，等你自己填
+ * 只有「目录」这个词和页码是模板自带的结构词，不是事实主张。
+ */
+function withStructurePages(sections, deckTitle) {
+  const pages = [{ type: 'cover', title: deckTitle, bullets: [], source_lines: [] }];
+  if (sections.length) {
+    pages.push({
+      type: 'toc',
+      title: '目录',
+      bullets: sections.map((s, i) => `${i + 1}. ${s.title}`),
+      source_lines: [],
+    });
+  }
+  for (const sec of sections) {
+    if (sec.title) pages.push({ type: 'section', title: sec.title, bullets: [], source_lines: [], section_title: sec.title });
+    for (const page of sec.pages) {
+      pages.push({ ...page, section_title: sec.title });
+    }
+  }
+  pages.push({ type: 'end', title: '', bullets: [], source_lines: [] });
+  return pages;
 }
 
 // 硬上限：只用来挡住明显异常（粘贴了一整段长文），不是排版目标。
@@ -191,41 +250,61 @@ export function normalizeDeck(raw = {}) {
   const subtitle = safeLine(raw.subtitle ?? '', HARD_TITLE_CHARS);
   const template = ['plain', 'accent'].includes(raw.template) ? raw.template : 'plain';
   const aspect = raw.aspect === '4:3' ? '4:3' : '16:9';
-  const sections = [];
-  for (const sec of Array.isArray(raw.sections) ? raw.sections : []) {
-    const pages = [];
-    for (const page of Array.isArray(sec?.pages) ? sec.pages : []) {
-      const bullets = (Array.isArray(page?.bullets) ? page.bullets : [])
-        .map((b) => safeLine(b, HARD_BULLET_CHARS))
-        .filter(Boolean)
-        .slice(0, LIMITS.maxBulletsPerPage);
-      pages.push({
-        id: '',
-        title: safeLine(page?.title ?? '', HARD_TITLE_CHARS),
-        bullets,
-        source_lines: Array.isArray(page?.source_lines) ? page.source_lines.slice(0, 20) : [],
-      });
+  const pageTemplate = raw.pageTemplate === 'simple' ? 'simple' : 'full';
+
+  // 两种输入都收：新的扁平 pages，和 v1.4 及以前的 sections[].pages[]。
+  // 库里已经存了旧结构的演示，读出来还得能编辑，不能因为换结构就打不开。
+  const incoming = [];
+  if (Array.isArray(raw.pages) && raw.pages.length) {
+    for (const page of raw.pages) incoming.push({ ...page, section_title: page?.section_title ?? '' });
+  } else {
+    for (const sec of Array.isArray(raw.sections) ? raw.sections : []) {
+      const secTitle = safeLine(sec?.title ?? '', HARD_TITLE_CHARS);
+      for (const page of Array.isArray(sec?.pages) ? sec.pages : []) {
+        incoming.push({ ...page, section_title: secTitle });
+      }
     }
-    if (!pages.length) continue;
-    sections.push({ id: '', title: safeLine(sec?.title ?? '', HARD_TITLE_CHARS), pages });
   }
-  // id 一律由服务端重排：UI 传来的 id 不可信，重复 id 会让「改这一页」改到别人头上
-  let n = 0;
-  sections.forEach((sec, si) => {
-    sec.id = newId('S', si);
-    sec.pages.forEach((page, pi) => {
-      n += 1;
-      page.id = newId('P', pi);
-      page.section_id = sec.id;
+
+  const pages = [];
+  const sectionOrder = [];
+  for (const page of incoming) {
+    const type = PAGE_TYPES.includes(page?.type) ? page.type : 'content';
+    // 目录页装的是节标题，条数上限跟着节数走；其余页按每页要点上限
+    const maxBullets = type === 'toc' ? LIMITS.maxSections : LIMITS.maxBulletsPerPage;
+    const bullets = (Array.isArray(page?.bullets) ? page.bullets : [])
+      .map((b) => safeLine(b, HARD_BULLET_CHARS))
+      .filter(Boolean)
+      .slice(0, maxBullets);
+    const sectionTitle = safeLine(page?.section_title ?? '', HARD_TITLE_CHARS);
+    if (sectionTitle && !sectionOrder.includes(sectionTitle)) sectionOrder.push(sectionTitle);
+    pages.push({
+      id: '',
+      type,
+      title: safeLine(page?.title ?? '', HARD_TITLE_CHARS),
+      bullets,
+      section_title: sectionTitle,
+      source_lines: Array.isArray(page?.source_lines) ? page.source_lines.slice(0, 20) : [],
     });
+  }
+
+  // id 一律由服务端重排：UI 传来的 id 不可信，重复 id 会让「改这一页」改到别人头上
+  pages.forEach((page, i) => {
+    page.id = newId('P', i);
   });
+
   return {
     title,
     subtitle,
     template,
     aspect,
-    sections: sections.slice(0, LIMITS.maxSections),
-    total_pages: n,
+    pageTemplate,
+    sections: sectionOrder.slice(0, LIMITS.maxSections).map((t, i) => ({
+      id: newId('S', i),
+      title: t,
+    })),
+    pages,
+    total_pages: pages.length,
     source: {
       chars: Number(raw.source?.chars ?? 0) || 0,
       lines: Number(raw.source?.lines ?? 0) || 0,
@@ -235,6 +314,10 @@ export function normalizeDeck(raw = {}) {
 
 /** 大纲 → 一页一页的扁平列表（渲染和导出都按这个顺序） */
 export function flattenPages(deck) {
+  if (Array.isArray(deck?.pages)) {
+    return deck.pages.map((page) => ({ ...page, section_title: page.section_title ?? '' }));
+  }
+  // 兼容 v1.4 及以前的结构（库里可能还存着）
   const pages = [];
   for (const sec of deck?.sections ?? []) {
     for (const page of sec.pages ?? []) {
@@ -243,6 +326,9 @@ export function flattenPages(deck) {
   }
   return pages;
 }
+
+// 结构页：文字由模板给（封面=标题、目录=节名、章节页=节名），本来就不带要点
+// （定义已上移到 LIMITS 附近，这里不再重复）
 
 /**
  * 规则化质检：只报告问题，不自动改写。
@@ -258,24 +344,20 @@ export function qualityCheck(deck) {
   if (pages.length > LIMITS.maxPages) {
     issues.push({ level: 'fatal', code: 'page_overflow', page_id: '', message: `共 ${pages.length} 页，超过 ${LIMITS.maxPages} 页上限。` });
   }
-  for (const sec of deck.sections) {
-    if (!sec.title) {
-      issues.push({ level: 'warn', code: 'section_title_empty', page_id: sec.pages[0]?.id ?? '', message: '有分节没有标题，讲义时不好交代。' });
-    }
-    if (sec.pages.length > LIMITS.maxPagesPerSection) {
-      issues.push({ level: 'warn', code: 'section_too_long', page_id: sec.id, message: `「${sec.title}」有 ${sec.pages.length} 页，建议拆成两节。` });
-    }
-  }
   for (const page of pages) {
     if (!page.title) {
-      issues.push({ level: 'warn', code: 'page_title_empty', page_id: page.id, message: '这一页没有标题。' });
+      // 结尾页标题留空是设计如此（等用户自己写），只对内容页报
+      if (page.type !== 'end') {
+        issues.push({ level: 'warn', code: 'page_title_empty', page_id: page.id, message: '这一页没有标题。' });
+      }
     } else if (page.title.length > LIMITS.maxTitleChars) {
       issues.push({ level: 'warn', code: 'page_title_long', page_id: page.id, message: `标题 ${page.title.length} 字，超过 ${LIMITS.maxTitleChars} 字。` });
     }
-    if (!page.bullets.length) {
+    // 封面/章节/结尾本来就不该有要点；目录和内容页才要求
+    if (!STRUCT_ONLY_PAGES.has(page.type) && !page.bullets.length) {
       issues.push({ level: 'warn', code: 'page_bullets_empty', page_id: page.id, message: '这一页没有要点。' });
     }
-    if (page.bullets.length > LIMITS.maxBulletsPerPage) {
+    if (page.bullets.length > LIMITS.maxBulletsPerPage && page.type !== 'toc') {
       issues.push({ level: 'warn', code: 'page_bullets_overflow', page_id: page.id, message: `${page.bullets.length} 条要点超过 ${LIMITS.maxBulletsPerPage} 条，上屏会挤。` });
     }
     const seen = new Set();

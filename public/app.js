@@ -2,6 +2,7 @@ const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 import { fileToText } from './importers.js';
+import { applyRuntime } from './runtime.js';
 
 let current = null;
 // 逐条决定：term/order 里存 'reject' 表示拒绝，缺省即采纳；overrides 存用户手改的整行文本
@@ -68,6 +69,10 @@ async function run() {
     }
     current = data;
     render(data);
+    // 分析成功 = 交接的数据已经用上了，这时候才清，刷新前一直留着
+    clearHandoff();
+    saveDraft('jd');
+    saveDraft('resume');
   } catch (err) {
     showError(`请求失败：${err.message}`);
   } finally {
@@ -449,6 +454,7 @@ async function importFile(field, source) {
       else if (status) setImportStatus(field, '正在准备识别引擎…', 'working');
     });
     box.value = result.text;
+    saveDraft(field);
     const hint = result.kind === '图片 OCR' ? '（OCR 结果请先核对再分析）' : '';
     // 真实 PDF 常把汉字映射成部首区的同形字符，看着一样、匹配却全失配；这里如实报出来
     const normHint = result.fixed ? ` · 已还原 ${result.fixed} 个异形字` : '';
@@ -1007,7 +1013,7 @@ async function exportDocx() {
     const res = await fetch('/api/export/docx', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text, title }),
+      body: JSON.stringify({ text, title, template: $('#docxTemplate')?.value ?? 'plain' }),
     });
     if (!res.ok) throw new Error((await res.json()).error || '导出失败');
     downloadBlob(await res.blob(), `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`);
@@ -1066,6 +1072,7 @@ $('#clear').addEventListener('click', () => {
   $('#jd').value = '';
   $('#resume').value = '';
   $('#result').hidden = true;
+  clearDrafts(); // 清空要连草稿一起清，否则刷新一下又冒出来
 });
 $('#sample').addEventListener('click', () => {
   $('#jd').value = SAMPLE_CACHE.normal.jd;
@@ -1091,8 +1098,62 @@ fetch('/api/samples')
   })
   .catch(() => {});
 
+// —— 输入框草稿：粘了一整份简历再被刷新掉太疼，实时存本地 ——
+// 只存这几个输入框，不存分析结果。清空按钮会连草稿一起清。
+const DRAFT_MAP = {
+  jd: 'jdpreview:draft:jd',
+  resume: 'jdpreview:draft:resume',
+};
+
+function saveDraft(id) {
+  const el = document.getElementById(id);
+  if (!el || !DRAFT_MAP[id]) return;
+  try {
+    if (el.value.trim()) localStorage.setItem(DRAFT_MAP[id], el.value);
+    else localStorage.removeItem(DRAFT_MAP[id]);
+  } catch {
+    /* 隐私模式下写不进去，忽略 */
+  }
+}
+
+function restoreDrafts() {
+  for (const [id, key] of Object.entries(DRAFT_MAP)) {
+    const el = document.getElementById(id);
+    if (!el || el.value.trim()) continue;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) el.value = saved;
+    } catch {
+      /* 忽略 */
+    }
+  }
+}
+
+function clearDrafts() {
+  for (const key of Object.values(DRAFT_MAP)) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* 忽略 */
+    }
+  }
+}
+
+for (const id of Object.keys(DRAFT_MAP)) {
+  document.getElementById(id)?.addEventListener('input', () => saveDraft(id));
+}
+
+function clearHandoff() {
+  try {
+    sessionStorage.removeItem('jdpreview:handoff');
+  } catch {
+    /* 隐私模式下删不掉也不影响 */
+  }
+}
+
 // —— 从 PDF 材料页或总览页带过来的东西 ——
 // handoff：PDF 页提取并核对过的文字 → 直接填进简历框（不自动跑，先让人看一眼）
+// 填完**不立刻删**：用户可能还要刷新、还要改，等真的分析成功了再删
 // ?version=<id>：总览页点某条版本 → 直接打开那一版的只读视图
 function applyHandoff() {
   let payload = null;
@@ -1102,13 +1163,10 @@ function applyHandoff() {
     payload = null;
   }
   if (payload?.to === 'resume' && payload.text) {
-    $('#resume').value = payload.text;
+    const box = $('#resume');
+    if (!box.value.trim() || box.value !== payload.text) box.value = payload.text;
+    saveDraft('resume');
     note('已从 PDF 材料页带入核对过的文字，填在「原始简历」里。补上 JD 就能分析。', 'ok');
-    try {
-      sessionStorage.removeItem('jdpreview:handoff');
-    } catch {
-      /* 隐私模式下删不掉也不影响 */
-    }
   }
   const versionId = new URLSearchParams(location.search).get('version');
   if (versionId) {
@@ -1116,6 +1174,8 @@ function applyHandoff() {
   }
 }
 
+applyRuntime();
+restoreDrafts();
 applyHandoff();
 
 $$('.tab').forEach((b) => b.addEventListener('click', () => tab(b.dataset.tab)));

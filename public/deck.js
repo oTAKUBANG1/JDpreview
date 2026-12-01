@@ -2,6 +2,7 @@
 // 和简历工作流共享导航与存储层，但引擎完全不共享（不读 resume_versions，简历也不读 decks）。
 
 import { fileToText } from './importers.js';
+import { applyRuntime } from './runtime.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -35,15 +36,13 @@ function setStatus(text) {
 }
 
 function findPage(pageId) {
-  for (const sec of deck?.sections ?? []) {
-    const page = sec.pages.find((p) => p.id === pageId);
-    if (page) return { sec, page };
-  }
-  return null;
+  const page = deck?.pages?.find((p) => p.id === pageId);
+  return page ? { page } : null;
 }
 
-function findSection(sectionId) {
-  return deck?.sections.find((s) => s.id === sectionId) ?? null;
+/** 节现在是「页面里出现过的节名」，不是独立实体 */
+function findSection(sectionName) {
+  return deck?.pages?.some((p) => p.section_title === sectionName) ? { title: sectionName } : null;
 }
 
 // —— 生成大纲 ——
@@ -59,7 +58,11 @@ async function generate() {
     const res = await fetch('/api/decks/outline', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title: $('#deckTitle').value, material }),
+      body: JSON.stringify({
+        title: $('#deckTitle').value,
+        material,
+        pageTemplate: $('#deckPageTemplate').value,
+      }),
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || '生成失败');
@@ -67,6 +70,10 @@ async function generate() {
     deckId = null;
     lastCheck = data.check;
     renderAll();
+    // 生成成功 = 交接的材料已经用上了，这时候才清
+    clearHandoff();
+    saveDraft('deckMaterial');
+    saveDraft('deckTitle');
     if (data.notes?.length) setStatus(data.notes.join('；'));
     else setStatus(`已生成 ${deck.total_pages} 页大纲 · 每页要点和标题都能直接改`);
   } catch (err) {
@@ -80,7 +87,6 @@ function renderAll() {
   $('#deckEditor').hidden = false;
   $('#deckPreviewPanel').hidden = false;
   $('#deckCheckPanel').hidden = false;
-  $('#deckMeta').textContent = `${deck.total_pages} 页 · ${deck.sections.length} 节 · 材料 ${deck.source.chars} 字`;
   renderOutline();
   renderPreview();
   if (lastCheck) renderCheck(lastCheck);
@@ -88,52 +94,96 @@ function renderAll() {
   scheduleCheck();
 }
 
+const PAGE_TYPE_LABEL = {
+  cover: '封面',
+  toc: '目录',
+  section: '章节',
+  content: '内容',
+  end: '结尾',
+};
+// 这几类页面本来就不该有要点，编辑器里不显示要点输入
+const NO_BULLET_TYPES = new Set(['cover', 'section', 'end']);
+
+/** 按 section_title 把页面分组；结构页（封面/目录/结尾）没有节名，单独成组 */
+function groupPages(pages) {
+  const groups = [];
+  for (const page of pages) {
+    const name = page.section_title || '';
+    let group = groups.find((g) => g.name === name);
+    if (!group) {
+      group = { name, pages: [] };
+      groups.push(group);
+    }
+    group.pages.push(page);
+  }
+  return groups;
+}
+
 function renderOutline() {
-  $('#deckOutline').innerHTML = deck.sections
-    .map(
-      (sec) => `<div class="deck-section" data-sec="${esc(sec.id)}">
-      <div class="deck-sec-head">
-        <input class="deck-input sec-title" data-field="section-title" data-sec="${esc(sec.id)}"
-               value="${esc(sec.title)}" placeholder="这一节的标题" aria-label="节标题" />
-        <span class="hint">${sec.pages.length} 页</span>
-        <button class="ghost small" data-act="add-page" data-sec="${esc(sec.id)}">加一页</button>
-        <button class="ghost small danger" data-act="del-section" data-sec="${esc(sec.id)}">删这节</button>
-      </div>
-      ${sec.pages
-        .map(
-          (page, pi) => `<div class="deck-page-card" data-page="${esc(page.id)}">
+  const groups = groupPages(deck.pages);
+  $('#deckOutline').innerHTML = groups
+    .map((group) => {
+      const isStruct = !group.name;
+      const pagesHtml = group.pages
+        .map((page) => {
+          const idx = deck.pages.indexOf(page) + 1;
+          const noBullets = NO_BULLET_TYPES.has(page.type);
+          return `<div class="deck-page-card type-${esc(page.type)}" data-page="${esc(page.id)}">
         <div class="deck-page-head">
-          <span class="deck-page-no">${pi + 1}</span>
+          <span class="deck-page-no">${idx}</span>
+          <span class="chip page-type">${esc(PAGE_TYPE_LABEL[page.type] ?? '内容')}</span>
           <input class="deck-input page-title" data-field="page-title" data-page="${esc(page.id)}"
-                 value="${esc(page.title)}" placeholder="这一页的标题" aria-label="页标题" />
+                 value="${esc(page.title)}" placeholder="${page.type === 'end' ? '结尾页文字（可留空）' : '这一页的标题'}" aria-label="页标题" />
           <span class="deck-actions">
             <button class="ghost small" data-act="up-page" data-page="${esc(page.id)}" title="上移">↑</button>
             <button class="ghost small" data-act="down-page" data-page="${esc(page.id)}" title="下移">↓</button>
             <button class="ghost small danger" data-act="del-page" data-page="${esc(page.id)}">删页</button>
           </span>
         </div>
-        <ul class="deck-bullets">
+        ${
+          noBullets
+            ? `<div class="deck-src">${esc(PAGE_TYPE_LABEL[page.type] ?? '')}页只要一个标题；模板页的文字都可以改</div>`
+            : `<ul class="deck-bullets">
           ${page.bullets
             .map(
               (b, bi) => `<li>
             <input class="deck-input" data-field="bullet" data-page="${esc(page.id)}" data-index="${bi}"
-                   value="${esc(b)}" placeholder="要点" aria-label="要点" />
+                   value="${esc(b)}" placeholder="${page.type === 'toc' ? '目录条目' : '要点'}" aria-label="要点" />
             <button class="ghost small danger" data-act="del-bullet" data-page="${esc(page.id)}" data-index="${bi}">×</button>
           </li>`,
             )
             .join('')}
         </ul>
-        <button class="ghost small" data-act="add-bullet" data-page="${esc(page.id)}">+ 要点</button>
+        <button class="ghost small" data-act="add-bullet" data-page="${esc(page.id)}">+ 要点</button>`
+        }
         ${
           page.source_lines?.length
             ? `<div class="deck-src">材料第 ${page.source_lines.join('、')} 行</div>`
             : ''
         }
-      </div>`,
-        )
-        .join('')}
-    </div>`,
-    )
+      </div>`;
+        })
+        .join('');
+
+      return `<div class="deck-section ${isStruct ? 'is-struct' : ''}" data-sec="${esc(group.name)}">
+      <div class="deck-sec-head">
+        ${
+          isStruct
+            ? `<span class="deck-sec-label">结构页 · 封面 / 目录 / 结尾</span>`
+            : `<input class="deck-input sec-title" data-field="section-title" data-sec="${esc(group.name)}"
+               value="${esc(group.name)}" placeholder="这一节的标题" aria-label="节标题" />`
+        }
+        <span class="hint">${group.pages.length} 页</span>
+        ${
+          isStruct
+            ? ''
+            : `<button class="ghost small" data-act="add-page" data-sec="${esc(group.name)}">加一页</button>
+               <button class="ghost small danger" data-act="del-section" data-sec="${esc(group.name)}">删这节</button>`
+        }
+      </div>
+      ${pagesHtml}
+    </div>`;
+    })
     .join('');
 }
 
@@ -141,19 +191,36 @@ function renderPreview() {
   const tpl = $('#deckTemplate').value || deck.template;
   const aspect = $('#deckAspect').value || deck.aspect;
   $$('.deck-slide').forEach((n) => n.remove());
-  const pages = [];
-  for (const sec of deck.sections) for (const page of sec.pages) pages.push(page);
-  $('#deckPreview').innerHTML = pages
-    .map(
-      (page, i) => `<div class="deck-slide ${tpl} ${aspect === '4:3' ? 'ratio-43' : ''}">
-      <div class="deck-slide-bar"></div>
-      <div class="deck-slide-body">
-        <div class="deck-slide-title">${esc(page.title) || '<span class="empty">（无标题）</span>'}</div>
+  $('#deckPreview').innerHTML = deck.pages
+    .map((page, i) => {
+      const cls = `deck-slide ${tpl} type-${esc(page.type)} ${aspect === '4:3' ? 'ratio-43' : ''}`;
+      const no = `<div class="deck-slide-no">${i + 1}</div>`;
+      const bar = '<div class="deck-slide-bar"></div>';
+      const title = page.title ? esc(page.title) : '<span class="empty">（无标题）</span>';
+
+      if (page.type === 'cover') {
+        return `<div class="${cls}">${bar}<div class="deck-slide-cover">
+          <div class="deck-slide-big">${title}</div>
+          ${deck.subtitle ? `<div class="deck-slide-sub">${esc(deck.subtitle)}</div>` : ''}
+        </div>${no}</div>`;
+      }
+      if (page.type === 'section') {
+        return `<div class="${cls}">${bar}<div class="deck-slide-cover"><div class="deck-slide-big">${title}</div></div>${no}</div>`;
+      }
+      if (page.type === 'end') {
+        return `<div class="${cls}">${bar}<div class="deck-slide-cover"><div class="deck-slide-big">${title}</div></div>${no}</div>`;
+      }
+      if (page.type === 'toc') {
+        return `<div class="${cls}">${bar}<div class="deck-slide-body">
+          <div class="deck-slide-title">${title}</div>
+          <ul class="deck-slide-toc">${page.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+        </div>${no}</div>`;
+      }
+      return `<div class="${cls}">${bar}<div class="deck-slide-body">
+        <div class="deck-slide-title">${title}</div>
         <ul>${page.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
-      </div>
-      <div class="deck-slide-no">${i + 1}</div>
-    </div>`,
-    )
+      </div>${no}</div>`;
+    })
     .join('');
 }
 
@@ -196,29 +263,21 @@ async function runCheck() {
 }
 
 // —— 保存 / 导出 ——
-async function save() {
-  if (!deck) return showError('还没有大纲，先生成。');
-  clearError();
+/** 把当前大纲落一份草稿；失败不抛，返回是否成功。 */
+async function saveDraftToDisk() {
   try {
-    const body = JSON.stringify({
-      outline: deck,
-      material_text: $('#deckMaterial').value,
-    });
-    const url = deckId ? `/api/decks/${deckId}` : '/api/decks';
-    const res = await fetch(url, {
+    const res = await fetch(deckId ? `/api/decks/${deckId}` : '/api/decks', {
       method: deckId ? 'PUT' : 'POST',
       headers: { 'content-type': 'application/json' },
-      body,
+      body: JSON.stringify({ outline: deck, material_text: $('#deckMaterial').value }),
     });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || '保存失败');
+    if (!data.ok) return false;
     deckId = data.id ?? deckId;
     deck = data.deck ?? deck;
-    renderAll();
-    setStatus(deckId ? `已保存（#${deckId}）` : '已保存');
-    loadList();
-  } catch (err) {
-    showError(err.message || '保存失败');
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -233,10 +292,20 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// 一个按钮：生成文件 + 顺手存草稿。
+// 用户要的是文件，「保存」单独一个按钮只会让人猜它是干嘛的（v1.4 的反馈）。
 async function exportPptx() {
   if (!deck) return showError('还没有大纲，先生成。');
   clearError();
+  setStatus('正在生成 PPTX…');
   try {
+    const saved = await saveDraftToDisk();
+    if (saved) {
+      renderAll();
+      saveDraft('deckMaterial');
+      saveDraft('deckTitle');
+    }
+
     const res = await fetch('/api/decks/pptx', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -244,7 +313,13 @@ async function exportPptx() {
     });
     if (!res.ok) throw new Error((await res.json()).error || '导出失败');
     downloadBlob(await res.blob(), `${(deck.title || '演示').replace(/[\\/:*?"<>|]/g, '_')}.pptx`);
-    setStatus('PPTX 已开始下载（PowerPoint / WPS 可继续编辑文字与版式）');
+
+    if (saved) {
+      setStatus(`PPTX 已开始下载 · 同时存了一份草稿（#${deckId}），下次可在「我的演示」里继续改`);
+      loadList();
+    } else {
+      setStatus('PPTX 已开始下载，但**没存到本机** —— 想保留草稿的话，检查下服务是否还在跑');
+    }
   } catch (err) {
     showError(err.message || '导出失败');
   }
@@ -299,6 +374,8 @@ async function openDeck(id) {
     $('#deckAspect').value = deck.aspect;
     lastCheck = null;
     renderAll();
+    saveDraft('deckTitle');
+    saveDraft('deckMaterial');
     setStatus(`已载入「${deck.title}」`);
   } catch (err) {
     showError(err.message || '打不开');
@@ -320,12 +397,17 @@ async function deleteDeck(id) {
 }
 
 // —— 结构编辑 ——
+// v1.5：页面改成扁平数组，节由「页面上的 section_title」推导，不再是独立实体。
+// 这样封面/目录/结尾这种不属于任何节的页面才有地方待。
 function addSection() {
-  const n = deck.sections.length + 1;
-  deck.sections.push({
-    id: `S${n}`,
-    title: '新的一节',
-    pages: [{ id: `P${Date.now()}`, title: '新的一页', bullets: [''] }],
+  const name = `新的一节 ${deck.pages.filter((p) => p.type === 'content').length + 1}`;
+  deck.pages.push({
+    id: '',
+    type: 'content',
+    title: name,
+    bullets: [''],
+    section_title: name,
+    source_lines: [],
   });
   deck = renumber(deck);
   renderAll();
@@ -333,22 +415,33 @@ function addSection() {
 
 /** 前端重排 id：服务端也会重排，这里只是为了编辑时定位稳定 */
 function renumber(input) {
-  let n = 0;
-  input.sections.forEach((sec, si) => {
-    sec.id = `S${si + 1}`;
-    sec.pages.forEach((page, pi) => {
-      page.id = `S${si + 1}P${pi + 1}`;
-      n += 1;
-    });
+  input.pages.forEach((page, i) => {
+    page.id = `P${i + 1}`;
   });
-  input.total_pages = n;
+  const order = [];
+  for (const page of input.pages) {
+    if (page.section_title && !order.includes(page.section_title)) order.push(page.section_title);
+  }
+  input.sections = order.map((t, i) => ({ id: `S${i + 1}`, title: t }));
+  input.total_pages = input.pages.length;
   return input;
 }
 
-function addPage(sectionId) {
-  const sec = findSection(sectionId);
-  if (!sec) return;
-  sec.pages.push({ id: `${sectionId}P${Date.now()}`, title: '新的一页', bullets: [''] });
+function addPage(sectionName) {
+  // 插在该节的最后一页之后，而不是整份稿子的最后
+  let at = -1;
+  deck.pages.forEach((p, i) => {
+    if (p.section_title === sectionName) at = i;
+  });
+  if (at < 0) return;
+  deck.pages.splice(at + 1, 0, {
+    id: '',
+    type: 'content',
+    title: '新的一页',
+    bullets: [''],
+    section_title: sectionName,
+    source_lines: [],
+  });
   deck = renumber(deck);
   renderAll();
 }
@@ -356,7 +449,10 @@ function addPage(sectionId) {
 function addBullet(pageId) {
   const found = findPage(pageId);
   if (!found) return;
-  if (found.page.bullets.length >= 6) return showError('一页最多 6 条要点，多了上屏会挤。');
+  const cap = found.page.type === 'toc' ? 12 : 6;
+  if (found.page.bullets.length >= cap) {
+    return showError(found.page.type === 'toc' ? '目录最多 12 条。' : '一页最多 6 条要点，多了上屏会挤。');
+  }
   found.page.bullets.push('');
   renderAll();
 }
@@ -369,22 +465,29 @@ function delBullet(pageId, index) {
 }
 
 function delPage(pageId) {
-  for (const sec of deck.sections) {
-    const i = sec.pages.findIndex((p) => p.id === pageId);
-    if (i >= 0) {
-      sec.pages.splice(i, 1);
-      break;
-    }
-  }
-  deck.sections = deck.sections.filter((s) => s.pages.length);
-  if (!deck.sections.length) return resetDeck('大纲已经空了，重新生成一份吧');
+  deck.pages = deck.pages.filter((p) => p.id !== pageId);
+  if (!deck.pages.length) return resetDeck('大纲已经空了，重新生成一份吧');
   deck = renumber(deck);
   renderAll();
 }
 
-function delSection(sectionId) {
-  deck.sections = deck.sections.filter((s) => s.id !== sectionId);
-  if (!deck.sections.length) return resetDeck('大纲已经空了，重新生成一份吧');
+function delSection(sectionName) {
+  // 结构页的 section_title 是空的，永远不该被"删节"带走
+  if (!sectionName) return;
+  deck.pages = deck.pages.filter((p) => p.section_title !== sectionName);
+  if (!deck.pages.length) return resetDeck('大纲已经空了，重新生成一份吧');
+  deck = renumber(deck);
+  renderAll();
+}
+
+function movePage(pageId, delta) {
+  const i = deck.pages.findIndex((p) => p.id === pageId);
+  if (i < 0) return;
+  const j = i + delta;
+  const other = deck.pages[j];
+  // 不跨节移动：↑↓ 的心智是「在这一节里上下挪」，跨节会让人以为页面凭空跑了
+  if (!other || other.section_title !== deck.pages[i].section_title) return;
+  [deck.pages[i], deck.pages[j]] = [deck.pages[j], deck.pages[i]];
   deck = renumber(deck);
   renderAll();
 }
@@ -400,22 +503,8 @@ function resetDeck(message) {
   setStatus(message);
 }
 
-function movePage(pageId, delta) {
-  for (const sec of deck.sections) {
-    const i = sec.pages.findIndex((p) => p.id === pageId);
-    if (i < 0) continue;
-    const j = i + delta;
-    if (j < 0 || j >= sec.pages.length) return; // 跨节移动先不做，避免把节结构搞乱
-    [sec.pages[i], sec.pages[j]] = [sec.pages[j], sec.pages[i]];
-    break;
-  }
-  deck = renumber(deck);
-  renderAll();
-}
-
 // —— 事件 ——
 $('#deckGenerate').addEventListener('click', generate);
-$('#deckSave').addEventListener('click', save);
 $('#deckExport').addEventListener('click', exportPptx);
 $('#deckPrint').addEventListener('click', printDeck);
 $('#deckAddSection').addEventListener('click', () => {
@@ -449,6 +538,8 @@ $('#deckClear').addEventListener('click', () => {
   $('#deckEditor').hidden = true;
   $('#deckPreviewPanel').hidden = true;
   $('#deckCheckPanel').hidden = true;
+  clearDrafts();
+  clearHandoff();
   setStatus('');
   clearError();
 });
@@ -459,8 +550,13 @@ $('#deckOutline').addEventListener('input', (e) => {
   if (!el || !deck) return;
   const { field } = el.dataset;
   if (field === 'section-title') {
-    const sec = findSection(el.dataset.sec);
-    if (sec) sec.title = el.value;
+    // 节名是页面属性，改名 = 把这一节所有页面的 section_title 一起换掉
+    const oldName = el.dataset.sec;
+    const newName = el.value;
+    for (const page of deck.pages) {
+      if (page.section_title === oldName) page.section_title = newName;
+    }
+    el.dataset.sec = newName; // 不重绘表单，所以自己把锚点更新掉，否则连续输入会对不上
   } else if (field === 'page-title') {
     const found = findPage(el.dataset.page);
     if (found) found.page.title = el.value;
@@ -560,6 +656,8 @@ const SAMPLE_MATERIAL = `## 背景
 $('#deckSample').addEventListener('click', () => {
   $('#deckTitle').value = '增长复盘与下季度计划';
   $('#deckMaterial').value = SAMPLE_MATERIAL;
+  saveDraft('deckTitle');
+  saveDraft('deckMaterial');
   setStatus('示例材料已填入，点「生成大纲」试试');
 });
 
@@ -571,7 +669,60 @@ fetch('/api/decks')
   })
   .catch(() => {});
 
+// —— 输入框草稿：粘了一整份材料再被刷新掉太疼，实时存本地 ——
+const DRAFT_MAP = {
+  deckMaterial: 'jdpreview:draft:deckMaterial',
+  deckTitle: 'jdpreview:draft:deckTitle',
+};
+
+function saveDraft(id) {
+  const el = document.getElementById(id);
+  if (!el || !DRAFT_MAP[id]) return;
+  try {
+    if (el.value.trim()) localStorage.setItem(DRAFT_MAP[id], el.value);
+    else localStorage.removeItem(DRAFT_MAP[id]);
+  } catch {
+    /* 隐私模式写不进去，忽略 */
+  }
+}
+
+function restoreDrafts() {
+  for (const [id, key] of Object.entries(DRAFT_MAP)) {
+    const el = document.getElementById(id);
+    if (!el || el.value.trim()) continue;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) el.value = saved;
+    } catch {
+      /* 忽略 */
+    }
+  }
+}
+
+function clearDrafts() {
+  for (const key of Object.values(DRAFT_MAP)) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* 忽略 */
+    }
+  }
+}
+
+for (const id of Object.keys(DRAFT_MAP)) {
+  document.getElementById(id)?.addEventListener('input', () => saveDraft(id));
+}
+
+function clearHandoff() {
+  try {
+    sessionStorage.removeItem('jdpreview:handoff');
+  } catch {
+    /* 忽略 */
+  }
+}
+
 // —— 从 PDF 材料页或总览页带过来的东西 ——
+// 填完不立刻删：等真的生成大纲成功了再删，刷新前一直留着
 function applyHandoff() {
   let payload = null;
   try {
@@ -581,16 +732,16 @@ function applyHandoff() {
   }
   if (payload?.to === 'deck' && payload.text) {
     const box = $('#deckMaterial');
-    box.value = box.value.trim() ? `${box.value}\n\n${payload.text}` : payload.text;
-    setStatus('已从 PDF 材料页带入核对过的文字，点「生成大纲」试试');
-    try {
-      sessionStorage.removeItem('jdpreview:handoff');
-    } catch {
-      /* 隐私模式下删不掉也不影响 */
+    if (!box.value.trim() || box.value !== payload.text) {
+      box.value = box.value.trim() ? `${box.value}\n\n${payload.text}` : payload.text;
     }
+    saveDraft('deckMaterial');
+    setStatus('已从 PDF 材料页带入核对过的文字，点「生成大纲」试试');
   }
   const deckParam = new URLSearchParams(location.search).get('deck');
   if (deckParam) openDeck(Number(deckParam));
 }
 
+applyRuntime();
+restoreDrafts();
 applyHandoff();

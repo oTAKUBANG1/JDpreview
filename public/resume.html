@@ -16,10 +16,11 @@
           <a class="nav on" href="/resume.html"><span>▤</span>简历优化</a>
           <a class="nav" href="/deck.html"><span>▣</span>PPT 制作</a>
           <a class="nav" href="/pdf.html"><span>▧</span>PDF 材料</a>
+          <a class="nav" href="/help.html"><span>?</span>使用说明</a>
         </nav>
-        <div class="privacy">
+        <div class="privacy" data-runtime>
           <b>⌑ 隐私与本机数据</b>
-          简历原文和版本存在本机 <code>data/jdpool.sqlite</code>，不加密、不上传。除了你主动贴的链接，没有任何出网请求。
+          简历原文和版本存在本机 <code>data/jdpool.sqlite</code>，不加密、不上传。
         </div>
       </aside>
       <main class="main">
@@ -33,7 +34,7 @@
             <h1>简历优化</h1>
             <div class="muted">判断这份岗位值不值得投，并把简历里已有的事实对齐到 JD 上，每处改动都能回到原文核对</div>
           </div>
-          <span class="demo">本地运行 · 数据不出机器</span>
+          <span class="demo" data-runtime-badge>正在确认运行位置…</span>
         </div>
       <section class="panel input-panel">
         <div class="field">
@@ -136,6 +137,11 @@
             <h2>对齐版简历</h2>
             <div class="toolbar">
               <input id="versionLabel" class="label-input" placeholder="版本名（可空，默认岗位名·时间）" />
+              <select id="docxTemplate" class="label-input" title="导出 DOCX 的排版模板" style="min-width:150px">
+                <option value="plain" selected>朴素</option>
+                <option value="compact">紧凑</option>
+                <option value="roomy">舒展</option>
+              </select>
               <button class="ghost small" data-copy="#rewritten">复制</button>
               <button class="ghost small" id="saveVersion">保存版本</button>
               <button class="ghost small" id="exportDocx">导出 DOCX</button>

@@ -16,10 +16,17 @@
           <a class="nav" href="/resume.html"><span>▤</span>简历优化</a>
           <a class="nav on" href="/deck.html"><span>▣</span>PPT 制作</a>
           <a class="nav" href="/pdf.html"><span>▧</span>PDF 材料</a>
+          <a class="nav" href="/help.html"><span>?</span>使用说明</a>
         </nav>
         <div class="privacy">
-          <b>⌑ 内容只来自材料</b>
-          大纲里的每个字都出自你粘贴或导入的材料；没有材料就不生成，系统不替你编内容。
+          <div data-runtime>
+            <b>⌑ 隐私与本机数据</b>
+            演示大纲存在本机 <code>data/jdpool.sqlite</code>，不加密、不上传。
+          </div>
+          <div class="privacy-extra">
+            <b>⌑ 内容只来自材料</b>
+            大纲里的每个字都出自你粘贴或导入的材料；没有材料就不生成。
+          </div>
         </div>
       </aside>
 
@@ -34,7 +41,7 @@
             <h1>PPT 制作</h1>
             <div class="muted">材料 → 大纲 → 页面 → PPTX。系统只做分节、压句和分页，内容一律来自你给的材料</div>
           </div>
-          <span class="demo">本地运行 · 数据不出机器</span>
+          <span class="demo" data-runtime-badge>正在确认运行位置…</span>
         </div>
       <section class="panel deck-input-panel">
         <div class="field">
@@ -69,10 +76,16 @@
               <option value="4:3">4:3</option>
             </select>
           </div>
+          <div class="control">
+            <label for="deckPageTemplate">页面结构</label>
+            <select id="deckPageTemplate">
+              <option value="full" selected>完整 · 封面 + 目录 + 章节页 + 结尾</option>
+              <option value="simple">只要内容页</option>
+            </select>
+          </div>
           <div class="control actions">
             <button id="deckGenerate" class="primary">生成大纲</button>
-            <button id="deckSave" class="ghost">保存演示</button>
-            <button id="deckExport" class="ghost">导出 PPTX</button>
+            <button id="deckExport" class="ghost" title="生成 PPTX 下载，同时存一份草稿到本机">生成并下载 PPTX</button>
             <button id="deckPrint" class="ghost">打印 / PDF</button>
             <button id="deckSample" class="ghost">加载示例材料</button>
             <button id="deckClear" class="ghost">清空</button>

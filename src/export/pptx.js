@@ -113,16 +113,186 @@ function decorBar(tpl, size) {
       </p:sp>`;
 }
 
-function slideXml(page, { template, aspect }) {
+/** 一个文本框。align: 'l' | 'ctr'；anchor: 't' | 'b' | 'ctr' */
+function textBox({ id, name, ph, x, y, cx, cy, align = 'l', anchor = 't', inner }) {
+  const phXml = ph === 'title' ? '<p:ph type="title"/>' : ph ? `<p:ph idx="${ph}"/>` : '<p:ph type="body"/>';
+  const nvPr = ph ? `<p:nvPr>${phXml}</p:nvPr>` : '';
+  return `<p:sp>
+        <p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>${nvPr}</p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr anchor="${anchor}" wrap="square"${align === 'ctr' ? ' anchorCtr="1"' : ''}><a:normAutofit/></a:bodyPr>
+          <a:lstStyle/>
+          ${inner}
+        </p:txBody>
+      </p:sp>`;
+}
+
+/**
+ * 按页面类型排不同的版式。
+ * 这不是"装饰"：封面/章节/结尾必须和内容页长得不一样，否则整份稿子读起来没有节奏。
+ */
+function slideXml(page, { template, aspect, subtitle = '' }) {
   const size = SLIDE_SIZE[aspect] ?? SLIDE_SIZE['16:9'];
   const tpl = TEMPLATES[template] ? template : 'plain';
   const hasBar = Boolean(TEMPLATES[tpl].bar);
+  const type = page.type || 'content';
+  const pad = 838200;
+  const width = size.cx - pad * 2;
+  const color = TEMPLATES[tpl]?.titleColor ?? TEMPLATES.plain.titleColor;
+
+  // 封面：居中大标题 + 副标题（副标题没有就不画）
+  if (type === 'cover') {
+    const titleY = Math.round(size.cy * 0.3);
+    const subY = titleY + 1500000;
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
+  <p:cSld>
+    <p:spTree>
+      ${spTreeHeader()}
+      ${decorBar(tpl, size)}
+      ${textBox({
+        id: 2,
+        name: 'Cover Title',
+        ph: 'title',
+        x: pad,
+        y: titleY,
+        cx: width,
+        cy: 1400000,
+        align: 'ctr',
+        anchor: 'b',
+        inner: `<a:p><a:pPr algn="ctr"/>${run(page.title || '', { sz: 4400, b: true, color })}</a:p>`,
+      })}
+      ${
+        subtitle
+          ? textBox({
+              id: 3,
+              name: 'Cover Subtitle',
+              ph: 1,
+              x: pad,
+              y: subY,
+              cx: width,
+              cy: 700000,
+              align: 'ctr',
+              anchor: 't',
+              inner: `<a:p><a:pPr algn="ctr"/>${run(subtitle, { sz: 2000, b: false, color: TEMPLATES[tpl].bodyColor })}</a:p>`,
+            })
+          : ''
+      }
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:sld>`;
+  }
+
+  // 章节过渡页：只有一句大标题，居中偏上
+  if (type === 'section') {
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
+  <p:cSld>
+    <p:spTree>
+      ${spTreeHeader()}
+      ${decorBar(tpl, size)}
+      ${textBox({
+        id: 2,
+        name: 'Section Title',
+        ph: 'title',
+        x: pad,
+        y: Math.round(size.cy / 2 - 800000),
+        cx: width,
+        cy: 1600000,
+        align: 'ctr',
+        anchor: 'ctr',
+        inner: `<a:p><a:pPr algn="ctr"/>${run(page.title || '', { sz: 4000, b: true, color })}</a:p>`,
+      })}
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:sld>`;
+  }
+
+  // 结尾页：标题留空就是一张干净的收尾页（用户可以在编辑器里填字）
+  if (type === 'end') {
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
+  <p:cSld>
+    <p:spTree>
+      ${spTreeHeader()}
+      ${decorBar(tpl, size)}
+      ${textBox({
+        id: 2,
+        name: 'End Title',
+        ph: 'title',
+        x: pad,
+        y: Math.round(size.cy / 2 - 700000),
+        cx: width,
+        cy: 1400000,
+        align: 'ctr',
+        anchor: 'ctr',
+        inner: `<a:p><a:pPr algn="ctr"/>${run(page.title || '', { sz: 3600, b: true, color })}</a:p>`,
+      })}
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:sld>`;
+  }
+
+  // 目录：标题 + 无项目符号的清单（条目里自带序号，再画圆点会重复）
+  if (type === 'toc') {
+    const top = hasBar ? 640080 : 457200;
+    const titleH = 1000000;
+    const bodyTop = top + titleH + 228600;
+    const bodyH = size.cy - bodyTop - 365760;
+    const lines = page.bullets ?? [];
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
+  <p:cSld>
+    <p:spTree>
+      ${spTreeHeader()}
+      ${decorBar(tpl, size)}
+      ${textBox({
+        id: 2,
+        name: 'Toc Title',
+        ph: 'title',
+        x: pad,
+        y: top,
+        cx: width,
+        cy: titleH,
+        anchor: 'b',
+        inner: `<a:p>${run(page.title || '目录', { sz: 3600, b: true, color })}</a:p>`,
+      })}
+      ${textBox({
+        id: 3,
+        name: 'Toc List',
+        ph: 1,
+        x: pad,
+        y: bodyTop,
+        cx: width,
+        cy: bodyH,
+        anchor: 't',
+        inner: lines.length
+          ? lines
+              .map(
+                (text) =>
+                  `<a:p><a:pPr marL="0" indent="0"/>${run(text, { sz: 2200, b: false, color: TEMPLATES[tpl].bodyColor })}</a:p>`,
+              )
+              .join('')
+          : emptyP(),
+      })}
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+</p:sld>`;
+  }
+
+  // 内容页：标题 + 要点（默认）
   const top = hasBar ? 640080 : 457200;
   const titleH = 1188720;
   const bodyTop = top + titleH + 182880;
   const bodyH = size.cy - bodyTop - 365760;
-  const pad = 838200;
-  const width = size.cx - pad * 2;
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
@@ -409,7 +579,10 @@ export function buildPptx(deck) {
 
   pages.forEach((page, i) => {
     const n = i + 1;
-    files.push({ name: `ppt/slides/slide${n}.xml`, data: slideXml(page, { template, aspect: deck.aspect }) });
+    files.push({
+      name: `ppt/slides/slide${n}.xml`,
+      data: slideXml(page, { template, aspect: deck.aspect, subtitle: deck.subtitle || '' }),
+    });
     files.push({
       name: `ppt/slides/_rels/slide${n}.xml.rels`,
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

@@ -31,12 +31,10 @@ test('markdown 标题分节，编号和列表标记被剥掉', () => {
   assert.equal(secs.length, 2);
   assert.equal(secs[0].title, '背景');
   assert.equal(secs[1].title, '问题');
-  const bullets = secs[0].pages.flatMap((p) => p.bullets);
-  assert.deepEqual(bullets, ['上季度转化率 3.2%', '新客成本 120 元']);
-  assert.deepEqual(
-    secs[1].pages.flatMap((p) => p.bullets),
-    ['落地页跳出率高', '客服响应慢'],
-  );
+  const content = r.deck.pages.filter((p) => p.type === 'content');
+  const bulletsOf = (name) => content.filter((p) => p.section_title === name).flatMap((p) => p.bullets);
+  assert.deepEqual(bulletsOf('背景'), ['上季度转化率 3.2%', '新客成本 120 元']);
+  assert.deepEqual(bulletsOf('问题'), ['落地页跳出率高', '客服响应慢']);
 });
 
 test('「一、」「##」算分节依据；阿拉伯数字编号是枚举要点，不是标题', () => {
@@ -62,13 +60,14 @@ test('开头没有小标题的段落，用你填的演示标题兜底（不是�
   });
   assert.equal(r.deck.sections.length, 1);
   assert.equal(r.deck.sections[0].title, '周会同步');
-  assert.deepEqual(r.deck.sections[0].pages[0].bullets, ['本周完成登录改造', '下周开始灰度']);
+  const first = r.deck.pages.find((p) => p.type === 'content');
+  assert.deepEqual(first.bullets, ['本周完成登录改造', '下周开始灰度']);
 });
 
 test(`每页要点不超过 ${LIMITS.maxBulletsPerPage} 条，超出的自动分页`, () => {
   const lines = Array.from({ length: 8 }, (_, i) => `要点内容第 ${i + 1} 条`);
   const r = outlineFromMaterial({ title: '分页', material: lines.join('\n') });
-  const pages = flattenPages(r.deck);
+  const pages = flattenPages(r.deck).filter((p) => p.type === 'content');
   assert.equal(pages.length, 2);
   assert.equal(pages[0].bullets.length, LIMITS.maxBulletsPerPage);
   assert.equal(pages[1].bullets.length, 2);
@@ -85,7 +84,7 @@ test('超长要点按标点截断，且结果一定是原文前缀（没有新�
   assert.ok(clipText(noPunct).endsWith('…'));
 
   const r = outlineFromMaterial({ title: '压句', material: long });
-  const bullet = flattenPages(r.deck)[0].bullets[0];
+  const bullet = flattenPages(r.deck).find((p) => p.type === 'content').bullets[0];
   assert.ok(bullet.length <= LIMITS.maxBulletChars);
   assert.ok(long.startsWith(bullet));
 });
@@ -102,6 +101,9 @@ test('要点与标题里的所有文字都能回到材料原文', () => {
     }
   }
   assert.ok(material.includes(r.deck.sections[0].title));
+  for (const page of flat.filter((p) => p.type === 'content')) {
+    assert.ok(material.includes(page.section_title) || page.title.endsWith('（续）'));
+  }
 });
 
 test('节数与页数上限生效，并给出可读提示', () => {
@@ -119,7 +121,7 @@ test('节数与页数上限生效，并给出可读提示', () => {
   for (let i = 0; i < LIMITS.maxPagesPerSection * LIMITS.maxBulletsPerPage + 5; i += 1) {
     many.push(`同节要点 ${i + 1}`);
   }
-  const big = outlineFromMaterial({ title: '一节太长', material: many.join('\n') });
+  const big = outlineFromMaterial({ title: '一节太长', material: many.join('\n'), pageTemplate: 'simple' });
   assert.equal(flattenPages(big.deck).length, LIMITS.maxPagesPerSection);
   assert.ok(big.notes.some((n) => /超过/.test(n)));
 });
@@ -148,8 +150,10 @@ test('normalizeDeck 丢掉未知字段、重排 id、白名单校验模板', () 
   assert.equal(deck.evil, undefined);
   assert.equal(deck.sections.length, 1, '空节被丢掉');
   assert.equal(deck.sections[0].id, 'S1');
-  assert.equal(deck.sections[0].pages[0].id, 'P1');
-  assert.deepEqual(deck.sections[0].pages[0].bullets, ['要点一', '要点二'], '空要点被丢掉');
+  assert.equal(deck.sections[0].title, '第一节', 'sections 现在只存分组，标题从页面推出来');
+  assert.equal(deck.pages[0].id, 'P1');
+  assert.deepEqual(deck.pages[0].bullets, ['要点一', '要点二'], '空要点被丢掉');
+  assert.equal(deck.pages[0].type, 'content', '没写 type 的旧数据按内容页处理');
   assert.equal(deck.total_pages, 1);
 });
 
@@ -163,7 +167,7 @@ test('normalizeDeck 拒绝超量要点，不让编辑器突破上限', () => {
       },
     ],
   });
-  assert.equal(deck.sections[0].pages[0].bullets.length, LIMITS.maxBulletsPerPage);
+  assert.equal(deck.pages[0].bullets.length, LIMITS.maxBulletsPerPage);
 });
 
 test('质检：正常大纲 PASS，没内容 BLOCK，超量与重复给 REVIEW', () => {
@@ -195,7 +199,8 @@ test('质检：正常大纲 PASS，没内容 BLOCK，超量与重复给 REVIEW',
   assert.equal(report.verdict, 'REVIEW');
   const codes = report.issues.map((i) => i.code);
   assert.ok(codes.includes('page_title_empty'));
-  assert.ok(codes.includes('section_title_empty'));
+  // sections 现在只存"页面里出现过的节名"，空节名不会进列表，所以不再报 section_title_empty；
+  // 真正该报的是这一页没有标题（上面那条）和要点重复。
   assert.ok(codes.includes('bullet_duplicate'));
 });
 
@@ -205,4 +210,64 @@ test('cleanLine 只去标记，不改字', () => {
   assert.equal(cleanLine('（2）第二条'), '第二条');
   assert.equal(cleanLine('三、第三条'), '第三条');
   assert.equal(cleanLine('普通一行'), '普通一行');
+});
+
+// —— v1.5 页面类型模板 ——
+test('full 结构：封面 → 目录 → 每节章节页+内容页 → 结尾', () => {
+  const r = outlineFromMaterial({
+    title: '增长复盘',
+    material: '## 背景\n一句话背景\n## 计划\n一句话计划',
+  });
+  const types = r.deck.pages.map((p) => p.type);
+  assert.deepEqual(types, ['cover', 'toc', 'section', 'content', 'section', 'content', 'end']);
+  assert.equal(r.deck.pages[0].title, '增长复盘', '封面标题就是你自己填的演示标题');
+  assert.equal(r.deck.pages[1].title, '目录');
+  assert.equal(r.deck.pages.at(-1).type, 'end');
+  assert.equal(r.deck.pages.at(-1).title, '', '结尾页标题留空，等你填');
+});
+
+test('目录条目全部来自节标题，没有新造的字', () => {
+  const r = outlineFromMaterial({ title: 'x', material: '## 背景\nA\n## 方案\nB\n## 风险\nC' });
+  const toc = r.deck.pages.find((p) => p.type === 'toc');
+  const sectionTitles = r.deck.sections.map((s) => s.title);
+  assert.equal(toc.bullets.length, sectionTitles.length);
+  toc.bullets.forEach((b, i) => {
+    assert.ok(b.includes(sectionTitles[i]), `目录第 ${i + 1} 条必须含节标题`);
+    // 去掉序号前缀后，剩下的必须与节标题逐字相同
+    assert.equal(b.replace(/^\d+\.\s*/, ''), sectionTitles[i]);
+  });
+});
+
+test('simple 结构：没有封面/目录/章节/结尾，只有内容页', () => {
+  const r = outlineFromMaterial({
+    title: 'x',
+    material: '## 背景\nA\n## 计划\nB',
+    pageTemplate: 'simple',
+  });
+  assert.ok(r.deck.pages.every((p) => p.type === 'content'));
+  assert.equal(r.deck.pages.length, 2);
+  assert.equal(r.deck.pageTemplate, 'simple');
+});
+
+test('结构页不带要点，质检不因此报错', () => {
+  const r = outlineFromMaterial({ title: 'x', material: '## 背景\nA' });
+  const report = qualityCheck(r.deck);
+  assert.equal(report.verdict, 'PASS', JSON.stringify(report.issues));
+  for (const p of r.deck.pages.filter((x) => ['cover', 'section', 'end'].includes(x.type))) {
+    assert.deepEqual(p.bullets, [], `${p.type} 页不该有要点`);
+  }
+});
+
+test('旧的 sections[].pages[] 结构仍能读出来（库里存着 v1.4 的演示）', () => {
+  const deck = normalizeDeck({
+    title: '老演示',
+    sections: [
+      { title: '第一节', pages: [{ title: '页一', bullets: ['a', 'b'] }] },
+      { title: '第二节', pages: [{ title: '页二', bullets: ['c'] }] },
+    ],
+  });
+  assert.equal(deck.total_pages, 2);
+  assert.deepEqual(deck.sections.map((s) => s.title), ['第一节', '第二节']);
+  assert.equal(deck.pages[0].section_title, '第一节');
+  assert.ok(deck.pages.every((p) => p.type === 'content'), '旧数据没有 type，按内容页处理');
 });
