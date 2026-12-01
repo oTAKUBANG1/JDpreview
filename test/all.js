@@ -18,6 +18,7 @@ import './compose.test.js';
 import './phrase.test.js';
 import './diff.test.js';
 import './deck-outline.test.js';
+import './layout.test.js';
 import './pptx.test.js';
 import './deck-api.test.js';
 import './export.test.js';

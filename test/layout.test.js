@@ -1,0 +1,177 @@
+// 版式系统与溢出检查（PLAN T601 / T602）。
+// 两条主线：版式能正确渲染；装不下的内容会被报出来，且不误报。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { renderPage, resolveLayout, LAYOUTS, LAYOUT_IDS, SELECTABLE_LAYOUTS } from '../src/deck/layouts/index.js';
+import { palette, SLIDE_SIZE, TYPE_SCALE, column, PALETTES } from '../src/deck/design/tokens.js';
+import { estimateLines, measureTextBox, findOverflow } from '../src/deck/design/measure.js';
+import { normalizeDeck, qualityCheck } from '../src/deck/outline.js';
+
+const SIZE = SLIDE_SIZE['16:9'];
+const ctx = (template = 'plain', subtitle = '') => ({
+  size: SIZE,
+  colors: palette(template),
+  template,
+  subtitle,
+});
+
+const page = (over = {}) => ({
+  id: 'P1',
+  type: 'content',
+  title: '上季度增长复盘',
+  bullets: ['新客成本 120 元', '跳出率 62%', '转化率 3.2% → 4.1%'],
+  section_title: '背景',
+  ...over,
+});
+
+test('每个注册的版式都能渲染出结构，且带背景色', () => {
+  for (const id of LAYOUT_IDS) {
+    const out = renderPage(page({ layout: id }), ctx());
+    assert.ok(Array.isArray(out.shapes), `${id} 应返回 shapes 数组`);
+    assert.match(out.bg, /^[0-9A-F]{6}$/i, `${id} 背景应是 6 位色值`);
+  }
+});
+
+test('页面类型映射到默认版式：封面/目录/章节/结尾/内容', () => {
+  assert.equal(resolveLayout({ type: 'cover' }), 'cover');
+  assert.equal(resolveLayout({ type: 'toc' }), 'toc');
+  assert.equal(resolveLayout({ type: 'section' }), 'title-only');
+  assert.equal(resolveLayout({ type: 'end' }), 'title-only');
+  assert.equal(resolveLayout({ type: 'content' }), 'bullet-list');
+});
+
+test('未知版式退回 bullet-list，不抛错', () => {
+  assert.equal(resolveLayout({ type: 'content', layout: 'nonexistent' }), 'bullet-list');
+  const out = renderPage(page({ layout: 'nope' }), ctx());
+  assert.equal(out.layout, 'bullet-list');
+});
+
+test('每种版式的元素构成符合预期', () => {
+  const cover = renderPage(page({ type: 'cover', layout: 'cover', title: '标题' }), ctx('plain', '副标题'));
+  assert.equal(cover.shapes.length, 2, '封面 = 标题 + 副标题');
+  assert.equal(cover.shapes[0].name, 'Cover Title');
+  assert.equal(cover.shapes[1].name, 'Cover Subtitle');
+
+  const only = renderPage(page({ layout: 'title-only', title: '章节' }), ctx());
+  assert.equal(only.shapes.length, 1);
+
+  const bullets = renderPage(page({ layout: 'bullet-list' }), ctx());
+  assert.deepEqual(bullets.shapes.map((s) => s.name), ['Title', 'Body']);
+
+  const toc = renderPage(page({ type: 'toc', layout: 'toc', bullets: ['1. 背景'] }), ctx());
+  assert.deepEqual(toc.shapes.map((s) => s.name), ['Title', 'Toc List']);
+});
+
+test('两栏版式左右分栏，右栏严格在左栏右边', () => {
+  const out = renderPage(
+    page({ layout: 'two-col', columns: [{ title: 'A', bullets: ['a1'] }, { title: 'B', bullets: ['b1'] }] }),
+    ctx(),
+  );
+  const left = out.shapes.find((s) => s.name === 'Column Left');
+  const right = out.shapes.find((s) => s.name === 'Column Right');
+  assert.ok(left && right);
+  assert.ok(right.box.x > left.box.x + left.box.cx, '右栏起点必须在左栏结束之后');
+  assert.equal(left.box.cx, right.box.cx, '两栏等宽');
+});
+
+test('两栏版式没给 columns 时按要点对半分，且不丢条目', () => {
+  const bullets = ['a', 'b', 'c', 'd'];
+  const out = renderPage(page({ layout: 'two-col', bullets }), ctx());
+  const got = out.shapes
+    .filter((s) => s.name.startsWith('Column'))
+    .flatMap((s) => s.paragraphs.filter((p) => p.bullet).map((p) => p.text));
+  assert.deepEqual(got.sort(), bullets.sort());
+});
+
+test('所有字号都在 OOXML 允许范围内（100–400000）', () => {
+  // 这条防的是 v1.8 开发中踩过的坑：版式层传 EMU、渲染层又乘 100，sz 变成 55880000 直接判文件损坏
+  for (const id of LAYOUT_IDS) {
+    const out = renderPage(page({ layout: id }), ctx('cobalt'));
+    for (const s of out.shapes) {
+      for (const p of s.paragraphs ?? []) {
+        const sz = Math.round(p.size * 100);
+        assert.ok(sz >= 100 && sz <= 400000, `${id} 的 ${p.size}pt 换算后 ${sz} 越界`);
+      }
+    }
+  }
+  for (const [name, v] of Object.entries(TYPE_SCALE)) {
+    assert.ok(v.size > 0 && v.size < 200, `${name} 的字号不合理`);
+  }
+});
+
+test('每套主题都给齐 8 个语义色', () => {
+  for (const name of Object.keys(PALETTES)) {
+    const p = palette(name);
+    for (const key of ['bg', 'surface', 'text', 'muted', 'accent', 'accentSoft', 'border', 'onAccent']) {
+      assert.match(p[key], /^[0-9A-F]{6}$/i, `${name}.${key} 不是合法色值`);
+    }
+  }
+});
+
+test('12 栏栅格：相邻栏不重叠，最后一栏不越界', () => {
+  let prev = null;
+  for (let i = 0; i < 12; i += 1) {
+    const c = column(SIZE, i);
+    assert.ok(c.cx > 0);
+    if (prev) assert.ok(c.x >= prev.x + prev.cx, `第 ${i} 栏与第 ${i - 1} 栏重叠`);
+    prev = c;
+  }
+  assert.ok(prev.x + prev.cx <= SIZE.cx, '最后一栏超出画幅');
+});
+
+test('文本度量：中文按字宽、英文按半宽', () => {
+  const wide = 10820400; // 16:9 可用宽 ≈ 852pt
+  assert.equal(estimateLines('一二三', 20, wide), 1);
+  assert.equal(estimateLines('中'.repeat(100), 20, wide), 3, '100 字 20pt 在 852pt 宽里约 3 行');
+  // 同样"字数"，英文占宽更小 → 行数不多于中文
+  assert.ok(estimateLines('a'.repeat(100), 20, wide) <= estimateLines('中'.repeat(100), 20, wide));
+});
+
+test('溢出：装得下的不报，装不下的报且带量化', () => {
+  const okShape = {
+    kind: 'text',
+    name: 'Body',
+    box: { x: 0, y: 0, cx: 10820400, cy: 3000000 },
+    paragraphs: [{ text: '一句话', size: 20 }],
+  };
+  assert.deepEqual(findOverflow([okShape]), [], '一句话不该报溢出');
+
+  const badShape = {
+    kind: 'text',
+    name: 'Body',
+    box: { x: 0, y: 0, cx: 3000000, cy: 400000 },
+    paragraphs: [{ text: '中'.repeat(200), size: 20 }],
+  };
+  const list = findOverflow([badShape]);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].shape, 'Body');
+  assert.ok(list[0].overEmu > 0 && list[0].ratio > 0, '要给出超出量和比例');
+});
+
+test('质检：正常内容不报溢出，超量内容报 fatal', () => {
+  const good = normalizeDeck({
+    title: '正常',
+    pages: [{ type: 'content', title: '背景', bullets: ['一句话背景'], section_title: '背景' }],
+  });
+  const goodReport = qualityCheck(good);
+  assert.equal(goodReport.issues.filter((i) => i.code === 'content_overflow').length, 0);
+
+  const long = '这是一条非常长的要点内容'.repeat(16);
+  const bad = normalizeDeck({
+    title: '溢出',
+    pages: [{ type: 'content', title: '背景', bullets: Array(6).fill(long), section_title: '背景' }],
+  });
+  const badReport = qualityCheck(bad);
+  const overflow = badReport.issues.filter((i) => i.code === 'content_overflow');
+  assert.ok(overflow.length > 0, '应该有 content_overflow');
+  assert.ok(overflow.some((i) => i.level === 'fatal'), '严重超出要判 fatal');
+  assert.match(overflow[0].message, /约 \d+ 行/, '提示里要有量化的行数');
+});
+
+test('可手动选的版式不包含封面/目录（那两个由页面类型决定）', () => {
+  assert.ok(SELECTABLE_LAYOUTS.includes('bullet-list'));
+  assert.ok(SELECTABLE_LAYOUTS.includes('two-col'));
+  assert.equal(SELECTABLE_LAYOUTS.includes('cover'), false);
+  assert.equal(SELECTABLE_LAYOUTS.includes('toc'), false);
+  for (const id of SELECTABLE_LAYOUTS) assert.ok(LAYOUTS[id], `${id} 未注册`);
+});

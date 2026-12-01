@@ -1,5 +1,9 @@
 // PPT 大纲：把「用户给的材料」切成 节 → 页 → 要点。
 //
+import { renderPage } from './layouts/index.js';
+import { palette, SLIDE_SIZE as DESIGN_SLIDE_SIZE } from './design/tokens.js';
+import { findOverflow } from './design/measure.js';
+
 // 一条铁律：**这里不生成材料里没有的文字**。
 // - 所有标题和要点都来自材料原文，允许的处理只有三种：去标记（#/-/1.）、去编号、超长截断。
 // - 没有材料就出不来大纲，直接报错，不拿「AI 脑补」凑页数。
@@ -375,6 +379,32 @@ export function qualityCheck(deck) {
       seen.add(bullet);
     }
   }
+  // 渲染一遍拿到真实文本框尺寸，再估算内容装不装得下。
+  // 这是**估算**：OOXML 没有布局引擎，行高断行由 Office 决定，所以口径是「疑似装不下」。
+  const size = DESIGN_SLIDE_SIZE[deck.aspect] ?? DESIGN_SLIDE_SIZE['16:9'];
+  const colors = palette(deck.template);
+  const ctx = { size, colors, template: deck.template, subtitle: deck.subtitle || '' };
+  for (const page of pages) {
+    let rendered;
+    try {
+      rendered = renderPage(page, ctx);
+    } catch {
+      continue; // 版式渲染失败不该让质检挂掉，交给别的地方报
+    }
+    for (const o of findOverflow(rendered.shapes)) {
+      const overPt = Math.round(o.overEmu / 12700);
+      issues.push({
+        level: o.ratio > 0.15 ? 'fatal' : 'warn',
+        code: 'content_overflow',
+        page_id: page.id,
+        message:
+          o.ratio > 0.15
+            ? `这一页的「${o.shape}」装不下：估算需要多 ${overPt}pt（约 ${Math.ceil(o.overEmu / (20 * 1.5 * 12700))} 行），建议删要点或拆页`
+            : `这一页的「${o.shape}」可能略挤：估算多 ${overPt}pt，建议缩短文字`,
+      });
+    }
+  }
+
   const fatal = issues.filter((i) => i.level === 'fatal').length;
   const warn = issues.filter((i) => i.level === 'warn').length;
   return {

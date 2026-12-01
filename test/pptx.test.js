@@ -162,7 +162,9 @@ test('封面 / 目录 / 章节 / 结尾 各出一套版式，不是同一个模�
   assert.ok(section.includes('Section Title'));
   assert.ok(!section.includes('Content 2'), '章节页不该有正文框');
   const content = slides[3];
-  assert.ok(content.includes('Content 2'), '内容页保留标题+要点');
+  // v1.8 起内容页走 bullet-list 版式：shape 叫 Title / Body
+  assert.ok(content.includes('name="Title"'), '内容页有标题框');
+  assert.ok(content.includes('name="Body"'), '内容页有正文框');
   const end = slides.at(-1);
   assert.ok(end.includes('End Title'));
 });

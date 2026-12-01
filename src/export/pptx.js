@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { zipSync } from '../export/zip.js';
 import { unzipEntries } from './unzip.js';
 import { flattenPages } from '../deck/outline.js';
+import { renderPage } from '../deck/layouts/index.js';
+import { palette, PALETTES, SLIDE_SIZE as DESIGN_SLIDE_SIZE } from '../deck/design/tokens.js';
 
 // 骨架：master + 11 个 layout + theme + contentTypes 这套结构由 python-pptx 在构建期生成
 // （scripts/build-pptx-base.mjs）。不是我们手搓的 —— 手搓的版本 PowerPoint 打不开（见 CHANGELOG v1.7.0），
@@ -46,21 +48,22 @@ const MIME = {
   app: 'application/vnd.openxmlformats-officedocument.extended-properties+xml',
 };
 
-/**
- * 幻灯片尺寸（EMU）。1 英寸 = 914400 EMU。
- * 16:9 = 13.333in × 7.5in，4:3 = 10in × 7.5in。这两组数 Office 自己也在用，别自己发明比例。
- */
-export const SLIDE_SIZE = {
-  '16:9': { cx: 12192000, cy: 6858000 },
-  '4:3': { cx: 9144000, cy: 6858000 },
-};
+/** 画幅从 tokens 统一取，避免两份常量漂移 */
+export const SLIDE_SIZE = DESIGN_SLIDE_SIZE;
 
-const TEMPLATES = {
-  plain: { bar: null, titleColor: '1F2937', bodyColor: '374151', bulletColor: '0F766E', bg: 'FFFFFF', soft: 'F3F4F6' },
-  accent: { bar: { color: '0F766E', cy: 457200 }, titleColor: '0F766E', bodyColor: '374151', bulletColor: '0F766E', bg: 'FFFFFF', soft: 'F0FDFA' },
-  cobalt: { bar: { color: '2563EB', cy: 152400 }, titleColor: '1D4ED8', bodyColor: '334155', bulletColor: '2563EB', bg: 'FFFFFF', soft: 'EFF6FF' },
-  forest: { bar: { color: '166534', cy: 304800 }, titleColor: '166534', bodyColor: '334155', bulletColor: '166534', bg: 'FFFFFF', soft: 'F0FDF4' },
-  editorial: { bar: { color: '9A3412', cy: 457200 }, titleColor: '7C2D12', bodyColor: '292524', bulletColor: 'C2410C', bg: 'FFFCF8', soft: 'FFF7ED' },
+/**
+ * 主题 = 8 个语义色（来自 tokens 的 PALETTES）+ 一条装饰条。
+ * 颜色不再单独定义，避免「token 里改了、这里没改」。
+ * bar.color 用语义色名，渲染时再取值。
+ */
+const PALETTE_NAMES = Object.keys(PALETTES);
+
+const BARS = {
+  plain: null,
+  accent: { color: 'accent', cy: 457200 },
+  cobalt: { color: 'accent', cy: 152400 },
+  forest: { color: 'accent', cy: 304800 },
+  editorial: { color: 'accent', cy: 457200 },
 };
 
 export function esc(text) {
@@ -86,457 +89,114 @@ function run(text, { sz, b, color }) {
   return `<a:r><a:rPr ${attrs}><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:rPr><a:t>${esc(text)}</a:t></a:r>`;
 }
 
-function emptyP() {
-  return '<a:p><a:endParaRPr lang="zh-CN" dirty="0"/></a:p>';
+// —— 版式渲染：把 layouts 返回的结构描述变成 PPTX 的 shape ——
+//
+// 版式层只给「有什么、在哪、写什么」，这里负责翻译成 OOXML。
+// 同一个结构后面还要喂给网页预览（PLAN T501），所以这层不允许夹带任何版式逻辑。
+
+const EMU_PER_PT = 12700;
+
+/** 一个段落的 XML。bullet=true 时加项目符号 */
+function paraXml(p, colors) {
+  const sz = Math.round((p.size ?? 18) * 100); // a:rPr 的 sz 单位是 1/100 pt
+  const attrs = ['lang="zh-CN"', 'altLang="en-US"', `sz="${sz}"`, p.bold ? 'b="1"' : '', 'dirty="0"']
+    .filter(Boolean)
+    .join(' ');
+  const color = p.color || colors.muted;
+  const pPr = p.bullet
+    ? '<a:pPr marL="285750" indent="-285750"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>'
+    : p.align
+      ? `<a:pPr algn="${p.align}"/>`
+      : '';
+  return `<a:p>${pPr}<a:r><a:rPr ${attrs}><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:rPr><a:t>${esc(p.text)}</a:t></a:r><a:endParaRPr lang="zh-CN" dirty="0"/></a:p>`;
 }
 
-function titleBody(title, tpl, sz) {
-  const color = TEMPLATES[tpl]?.titleColor ?? TEMPLATES.plain.titleColor;
-  if (!String(title ?? '').trim()) return emptyP();
-  // 显式左对齐：骨架的 Title and Content 版式把标题设成居中，内容页跟着继承会歪
-  return `<a:p><a:pPr algn="l"/>${run(title, { sz, b: true, color })}</a:p>`;
+/** 一个 shape 的 XML。id 从 2 开始（1 是 spTree 自己） */
+function shapeXml(shape, id, colors) {
+  const { box } = shape;
+  const frame = `<a:xfrm><a:off x="${Math.round(box.x)}" y="${Math.round(box.y)}"/><a:ext cx="${Math.round(box.cx)}" cy="${Math.round(box.cy)}"/></a:xfrm>`;
+
+  if (shape.kind === 'rect') {
+    const line = shape.line
+      ? `<a:ln w="${Math.round(shape.line.width ?? 1)}"><a:solidFill><a:srgbClr val="${shape.line.color}"/></a:solidFill></a:ln>`
+      : '<a:ln><a:noFill/></a:ln>';
+    return `<p:sp>
+      <p:nvSpPr><p:cNvPr id="${id}" name="${esc(shape.name || 'Rect')}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr>${frame}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${shape.fill}"/></a:solidFill>${line}</p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="zh-CN" dirty="0"/></a:p></p:txBody>
+    </p:sp>`;
+  }
+
+  const paragraphs = (shape.paragraphs ?? []).filter((p) => p && (p.text ?? '') !== '');
+  const body = paragraphs.length
+    ? paragraphs.map((p) => paraXml(p, colors)).join('')
+    : '<a:p><a:endParaRPr lang="zh-CN" dirty="0"/></a:p>';
+  return `<p:sp>
+      <p:nvSpPr><p:cNvPr id="${id}" name="${esc(shape.name || 'Text')}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>
+      <p:spPr>${frame}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+      <p:txBody><a:bodyPr anchor="${shape.anchor || 't'}" wrap="square"${shape.align === 'ctr' ? ' anchorCtr="1"' : ''}><a:normAutofit/></a:bodyPr><a:lstStyle/>${body}</p:txBody>
+    </p:sp>`;
 }
 
-function bulletsBody(bullets, tpl, sz) {
-  const t = TEMPLATES[tpl] ?? TEMPLATES.plain;
-  if (!bullets?.length) return emptyP();
-  return bullets
-    .map(
-      (text) =>
-        // 项目符号用 marL/indent 做悬挂缩进，长句换行时不会顶到圆点下面
-        `<a:p><a:pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>${run(
-          text,
-          { sz, b: false, color: t.bodyColor },
-        )}</a:p>`,
-    )
-    .join('');
-}
-
-function spTreeHeader() {
-  return `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
-      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>`;
-}
-
-/** 为结构页提供轻量底色，导出与预览共用主题色。 */
-function slideBackground(tpl, type) {
-  const fill = type === 'cover' || type === 'section' || type === 'end' ? tpl.soft : tpl.bg;
-  return `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${fill}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
-}
-
-/** 装饰条：只有 accent 模板有，纯色矩形，不参与文字 */
-function decorBar(tpl, size) {
-  const bar = TEMPLATES[tpl]?.bar;
+/** 主题装饰条：一条压在最上面的纯色矩形。plain 没有 */
+function decorBar(bar, colors, size) {
   if (!bar) return '';
   return `<p:sp>
-        <p:nvSpPr><p:cNvPr id="80" name="Accent Bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
-        <p:spPr>
-          <a:xfrm><a:off x="0" y="0"/><a:ext cx="${size.cx}" cy="${bar.cy}"/></a:xfrm>
-          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-          <a:solidFill><a:srgbClr val="${bar.color}"/></a:solidFill>
-          <a:ln><a:noFill/></a:ln>
-        </p:spPr>
-        <p:txBody><a:bodyPr/><a:lstStyle/>${emptyP()}</p:txBody>
-      </p:sp>`;
+      <p:nvSpPr><p:cNvPr id="90" name="Accent Bar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size.cx}" cy="${bar.cy}"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:srgbClr val="${colors[bar.color] ?? bar.color}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="zh-CN" dirty="0"/></a:p></p:txBody>
+    </p:sp>`;
 }
 
-/** 一个文本框。align: 'l' | 'ctr'；anchor: 't' | 'b' | 'ctr' */
-function textBox({ id, name, ph, x, y, cx, cy, align = 'l', anchor = 't', inner }) {
-  const phXml = ph === 'title' ? '<p:ph type="title"/>' : ph ? `<p:ph idx="${ph}"/>` : '<p:ph type="body"/>';
-  const nvPr = ph ? `<p:nvPr>${phXml}</p:nvPr>` : '';
+/** 页码：右下角小字 */
+function pageNumber(n, total, colors, size) {
+  const w = 1.0 * 914400;
+  const h = 0.4 * 914400;
   return `<p:sp>
-        <p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>${nvPr}</p:nvSpPr>
-        <p:spPr>
-          <a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>
-          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-        </p:spPr>
-        <p:txBody>
-          <a:bodyPr anchor="${anchor}" wrap="square"${align === 'ctr' ? ' anchorCtr="1"' : ''}><a:normAutofit/></a:bodyPr>
-          <a:lstStyle/>
-          ${inner}
-        </p:txBody>
-      </p:sp>`;
+      <p:nvSpPr><p:cNvPr id="91" name="Page Number"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="${size.cx - 685800 - w}" y="${size.cy - 548640 - h}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+      <p:txBody><a:bodyPr anchor="b"/><a:lstStyle/><a:p><a:pPr algn="r"/><a:r><a:rPr lang="zh-CN" sz="1000" dirty="0"><a:solidFill><a:srgbClr val="${colors.muted}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:rPr><a:t>${n} / ${total}</a:t></a:r><a:endParaRPr lang="zh-CN" dirty="0"/></a:p></p:txBody>
+    </p:sp>`;
 }
 
 /**
- * 按页面类型排不同的版式。
- * 这不是"装饰"：封面/章节/结尾必须和内容页长得不一样，否则整份稿子读起来没有节奏。
+ * 渲染一整页。
+ * @param {object} page 大纲页
+ * @param {object} ctx  { size, colors, template, bar, subtitle }
+ * @param {object} info { index, total }
  */
-function slideXml(page, { template, aspect, subtitle = '' }) {
-  const size = SLIDE_SIZE[aspect] ?? SLIDE_SIZE['16:9'];
-  const tpl = TEMPLATES[template] ? template : 'plain';
-  const hasBar = Boolean(TEMPLATES[tpl].bar);
-  const type = page.type || 'content';
-  const pad = 838200;
-  const width = size.cx - pad * 2;
-  const color = TEMPLATES[tpl]?.titleColor ?? TEMPLATES.plain.titleColor;
+export function slideXml(page, ctx, info = {}) {
+  const { size, colors, bar } = ctx;
+  const rendered = renderPage(page, ctx);
+  const shapes = rendered.shapes.map((s, i) => shapeXml(s, i + 2, colors)).join('\n');
 
-  // 封面：居中大标题 + 副标题（副标题没有就不画）
-  if (type === 'cover') {
-    const titleY = Math.round(size.cy * 0.3);
-    const subY = titleY + 1500000;
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
-  <p:cSld>
-    ${slideBackground(TEMPLATES[tpl], type)}
-    <p:spTree>
-      ${spTreeHeader()}
-      ${decorBar(tpl, size)}
-      ${textBox({
-        id: 2,
-        name: 'Cover Title',
-        ph: 'title',
-        x: pad,
-        y: titleY,
-        cx: width,
-        cy: 1400000,
-        align: 'ctr',
-        anchor: 'b',
-        inner: `<a:p><a:pPr algn="ctr"/>${run(page.title || '', { sz: 4400, b: true, color })}</a:p>`,
-      })}
-      ${
-        subtitle
-          ? textBox({
-              id: 3,
-              name: 'Cover Subtitle',
-              ph: 1,
-              x: pad,
-              y: subY,
-              cx: width,
-              cy: 700000,
-              align: 'ctr',
-              anchor: 't',
-              inner: `<a:p><a:pPr algn="ctr"/>${run(subtitle, { sz: 2000, b: false, color: TEMPLATES[tpl].bodyColor })}</a:p>`,
-            })
-          : ''
-      }
-    </p:spTree>
-  </p:cSld>
-  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
-</p:sld>`;
-  }
+  // 封面/章节/结尾不加页码：那几页本来就只有一个标题，加编号反而碎
+  const showNo = !['cover', 'section', 'end'].includes(page.type) && info.total > 1;
+  const no = showNo ? pageNumber(info.index + 1, info.total, colors, size) : '';
 
-  // 章节过渡页：只有一句大标题，居中偏上
-  if (type === 'section') {
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
-  <p:cSld>
-    ${slideBackground(TEMPLATES[tpl], type)}
-    <p:spTree>
-      ${spTreeHeader()}
-      ${decorBar(tpl, size)}
-      ${textBox({
-        id: 2,
-        name: 'Section Title',
-        ph: 'title',
-        x: pad,
-        y: Math.round(size.cy / 2 - 800000),
-        cx: width,
-        cy: 1600000,
-        align: 'ctr',
-        anchor: 'ctr',
-        inner: `<a:p><a:pPr algn="ctr"/>${run(page.title || '', { sz: 4000, b: true, color })}</a:p>`,
-      })}
-    </p:spTree>
-  </p:cSld>
-  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
-</p:sld>`;
-  }
-
-  // 结尾页：标题留空就是一张干净的收尾页（用户可以在编辑器里填字）
-  if (type === 'end') {
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
-  <p:cSld>
-    ${slideBackground(TEMPLATES[tpl], type)}
-    <p:spTree>
-      ${spTreeHeader()}
-      ${decorBar(tpl, size)}
-      ${textBox({
-        id: 2,
-        name: 'End Title',
-        ph: 'title',
-        x: pad,
-        y: Math.round(size.cy / 2 - 700000),
-        cx: width,
-        cy: 1400000,
-        align: 'ctr',
-        anchor: 'ctr',
-        inner: `<a:p><a:pPr algn="ctr"/>${run(page.title || '', { sz: 3600, b: true, color })}</a:p>`,
-      })}
-    </p:spTree>
-  </p:cSld>
-  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
-</p:sld>`;
-  }
-
-  // 目录：标题 + 无项目符号的清单（条目里自带序号，再画圆点会重复）
-  if (type === 'toc') {
-    const top = hasBar ? 640080 : 457200;
-    const titleH = 1000000;
-    const bodyTop = top + titleH + 228600;
-    const bodyH = size.cy - bodyTop - 365760;
-    const lines = page.bullets ?? [];
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
-  <p:cSld>
-    ${slideBackground(TEMPLATES[tpl], type)}
-    <p:spTree>
-      ${spTreeHeader()}
-      ${decorBar(tpl, size)}
-      ${textBox({
-        id: 2,
-        name: 'Toc Title',
-        ph: 'title',
-        x: pad,
-        y: top,
-        cx: width,
-        cy: titleH,
-        anchor: 'b',
-        inner: `<a:p>${run(page.title || '目录', { sz: 3600, b: true, color })}</a:p>`,
-      })}
-      ${textBox({
-        id: 3,
-        name: 'Toc List',
-        ph: 1,
-        x: pad,
-        y: bodyTop,
-        cx: width,
-        cy: bodyH,
-        anchor: 't',
-        inner: lines.length
-          ? lines
-              .map(
-                (text) =>
-                  `<a:p><a:pPr marL="0" indent="0"/>${run(text, { sz: 2200, b: false, color: TEMPLATES[tpl].bodyColor })}</a:p>`,
-              )
-              .join('')
-          : emptyP(),
-      })}
-    </p:spTree>
-  </p:cSld>
-  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
-</p:sld>`;
-  }
-
-  // 内容页：标题 + 要点（默认）
-  const top = hasBar ? 640080 : 457200;
-  const titleH = 1188720;
-  const bodyTop = top + titleH + 182880;
-  const bodyH = size.cy - bodyTop - 365760;
+  const bg = `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${rendered.bg}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
   <p:cSld>
+    ${bg}
     <p:spTree>
-      ${spTreeHeader()}
-      ${decorBar(tpl, size)}
-      <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
-        <p:spPr>
-          <a:xfrm><a:off x="${pad}" y="${top}"/><a:ext cx="${width}" cy="${titleH}"/></a:xfrm>
-          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-        </p:spPr>
-        <p:txBody>
-          <a:bodyPr anchor="b" wrap="square"><a:normAutofit/></a:bodyPr>
-          <a:lstStyle/>
-          ${titleBody(page.title, tpl, 3600)}
-        </p:txBody>
-      </p:sp>
-      <p:sp>
-        <p:nvSpPr><p:cNvPr id="3" name="Content 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>
-        <p:spPr>
-          <a:xfrm><a:off x="${pad}" y="${bodyTop}"/><a:ext cx="${width}" cy="${bodyH}"/></a:xfrm>
-          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-        </p:spPr>
-        <p:txBody>
-          <a:bodyPr anchor="t" wrap="square"><a:normAutofit/></a:bodyPr>
-          <a:lstStyle/>
-          ${bulletsBody(page.bullets, tpl, 2000)}
-        </p:txBody>
-      </p:sp>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+      ${decorBar(bar, colors, size)}
+      ${shapes}
+      ${no}
     </p:spTree>
   </p:cSld>
   <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>`;
 }
-
-function slideLayoutXml(size) {
-  const pad = 838200;
-  const width = size.cx - pad * 2;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sldLayout xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}" type="titleAndContent" preserve="1">
-  <p:cSld name="Title and Content">
-    <p:spTree>
-      ${spTreeHeader()}
-      <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="${pad}" y="457200"/><a:ext cx="${width}" cy="1188720"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-        <p:txBody><a:bodyPr anchor="b" wrap="square"/><a:lstStyle/>${emptyP()}</p:txBody>
-      </p:sp>
-      <p:sp>
-        <p:nvSpPr><p:cNvPr id="3" name="Content 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="${pad}" y="1737360"/><a:ext cx="${width}" cy="4389120"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-        <p:txBody><a:bodyPr anchor="t" wrap="square"/><a:lstStyle/>${emptyP()}</p:txBody>
-      </p:sp>
-    </p:spTree>
-  </p:cSld>
-  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
-</p:sldLayout>`;
-}
-
-function slideMasterXml(size) {
-  const pad = 838200;
-  const width = size.cx - pad * 2;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sldMaster xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
-  <p:cSld>
-    <p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>
-    <p:spTree>
-      ${spTreeHeader()}
-      <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="Title Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="${pad}" y="457200"/><a:ext cx="${width}" cy="1188720"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-        <p:txBody><a:bodyPr anchor="b" wrap="square"/><a:lstStyle/>${emptyP()}</p:txBody>
-      </p:sp>
-      <p:sp>
-        <p:nvSpPr><p:cNvPr id="3" name="Text Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="${pad}" y="1737360"/><a:ext cx="${width}" cy="4389120"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-        <p:txBody><a:bodyPr anchor="t" wrap="square"/><a:lstStyle/>${emptyP()}</p:txBody>
-      </p:sp>
-    </p:spTree>
-  </p:cSld>
-  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
-  <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>
-  <p:txStyles>
-    <p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3600" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:defRPr></a:lvl1pPr></p:titleStyle>
-    <p:bodyStyle><a:lvl1pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:defRPr></a:lvl1pPr></p:bodyStyle>
-    <p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr></p:otherStyle>
-  </p:txStyles>
-</p:sldMaster>`;
-}
-
-function themeXml(template) {
-  const t = TEMPLATES[template] ?? TEMPLATES.plain;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<a:theme xmlns:a="${NS_A}" name="JDpreview">
-  <a:themeElements>
-    <a:clrScheme name="JDpreview">
-      <a:dk1><a:srgbClr val="${t.titleColor}"/></a:dk1>
-      <a:lt1><a:srgbClr val="${t.bg}"/></a:lt1>
-      <a:dk2><a:srgbClr val="${t.bodyColor}"/></a:dk2>
-      <a:lt2><a:srgbClr val="${t.soft}"/></a:lt2>
-      <a:accent1><a:srgbClr val="${t.bulletColor}"/></a:accent1>
-      <a:accent2><a:srgbClr val="0EA5E9"/></a:accent2>
-      <a:accent3><a:srgbClr val="F59E0B"/></a:accent3>
-      <a:accent4><a:srgbClr val="10B981"/></a:accent4>
-      <a:accent5><a:srgbClr val="8B5CF6"/></a:accent5>
-      <a:accent6><a:srgbClr val="EF4444"/></a:accent6>
-      <a:hlink><a:srgbClr val="0EA5E9"/></a:hlink>
-      <a:folHlink><a:srgbClr val="8B5CF6"/></a:folHlink>
-    </a:clrScheme>
-    <a:fontScheme name="JDpreview">
-      <a:majorFont>
-        <a:latin typeface="Calibri"/>
-        <a:ea typeface="Microsoft YaHei"/>
-        <a:cs typeface=""/>
-      </a:majorFont>
-      <a:minorFont>
-        <a:latin typeface="Calibri"/>
-        <a:ea typeface="Microsoft YaHei"/>
-        <a:cs typeface=""/>
-      </a:minorFont>
-    </a:fontScheme>
-    <a:fmtScheme name="JDpreview">
-      <a:fillStyleLst>
-        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
-        <a:solidFill><a:schemeClr val="phClr"><a:tint val="50000"/></a:schemeClr></a:solidFill>
-        <a:solidFill><a:schemeClr val="phClr"><a:shade val="80000"/></a:schemeClr></a:solidFill>
-      </a:fillStyleLst>
-      <a:lnStyleLst>
-        <a:ln w="6350" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln>
-        <a:ln w="12700" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln>
-        <a:ln w="19050" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln>
-      </a:lnStyleLst>
-      <a:effectStyleLst>
-        <a:effectStyle><a:effectLst/></a:effectStyle>
-        <a:effectStyle><a:effectLst/></a:effectStyle>
-        <a:effectStyle><a:effectLst/></a:effectStyle>
-      </a:effectStyleLst>
-      <a:bgFillStyleLst>
-        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
-        <a:solidFill><a:schemeClr val="phClr"><a:tint val="95000"/></a:schemeClr></a:solidFill>
-        <a:solidFill><a:schemeClr val="phClr"><a:shade val="90000"/></a:schemeClr></a:solidFill>
-      </a:bgFillStyleLst>
-    </a:fmtScheme>
-  </a:themeElements>
-</a:theme>`;
-}
-
-function presentationXml(slideCount, size) {
-  const ids = Array.from(
-    { length: slideCount },
-    (_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`,
-  ).join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:presentation xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}" saveSubsetFonts="1">
-  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
-  <p:sldIdLst>${ids}</p:sldIdLst>
-  <p:sldSz cx="${size.cx}" cy="${size.cy}"/>
-  <p:notesSz cx="6858000" cy="9144000"/>
-</p:presentation>`;
-}
-
-function presentationRels(slideCount) {
-  const slideRels = Array.from(
-    { length: slideCount },
-    (_, i) =>
-      `<Relationship Id="rId${i + 2}" Type="${NS_R}/slide" Target="slides/slide${i + 1}.xml"/>`,
-  ).join('');
-  const base = slideCount + 2;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="${NS_PKG_REL}">
-  <Relationship Id="rId1" Type="${NS_R}/slideMaster" Target="slideMasters/slideMaster1.xml"/>
-  ${slideRels}
-  <Relationship Id="rId${base}" Type="${NS_R}/theme" Target="theme/theme1.xml"/>
-  <Relationship Id="rId${base + 1}" Type="${NS_R}/presProps" Target="presProps.xml"/>
-  <Relationship Id="rId${base + 2}" Type="${NS_R}/viewProps" Target="viewProps.xml"/>
-  <Relationship Id="rId${base + 3}" Type="${NS_R}/tableStyles" Target="tableStyles.xml"/>
-</Relationships>`;
-}
-
-function contentTypes(slideCount) {
-  const slides = Array.from(
-    { length: slideCount },
-    (_, i) =>
-      `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${MIME.slide}"/>`,
-  ).join('\n  ');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/ppt/presentation.xml" ContentType="${MIME.presentation}"/>
-  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${MIME.master}"/>
-  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${MIME.layout}"/>
-  <Override PartName="/ppt/theme/theme1.xml" ContentType="${MIME.theme}"/>
-  <Override PartName="/ppt/presProps.xml" ContentType="${MIME.presProps}"/>
-  <Override PartName="/ppt/viewProps.xml" ContentType="${MIME.viewProps}"/>
-  <Override PartName="/ppt/tableStyles.xml" ContentType="${MIME.tableStyles}"/>
-  <Override PartName="/docProps/core.xml" ContentType="${MIME.core}"/>
-  <Override PartName="/docProps/app.xml" ContentType="${MIME.app}"/>
-  ${slides}
-</Types>`;
-}
-
-/**
- * @param {object} deck 已 normalize 的大纲
- * @returns {Buffer} .pptx
- */
-// —— 主题：只改配色和字体，结构沿用骨架 ——
-// 为什么不一并重写 theme：theme 的结构自己写很容易踩 PowerPoint 的校验（这次排查就吃过亏），
-// 而配色和字体只受数值影响，改这两处风险最低。
 function applyTheme(themeXml, template) {
-  const t = TEMPLATES[template] ?? TEMPLATES.plain;
-  const accent = t.bulletColor || t.titleColor;
+  const colors = palette(template);
+  const accent = colors.accent;
   const ea = '微软雅黑';
   let out = themeXml;
   out = out.replace(/<a:accent1>[\s\S]*?<\/a:accent1>/, `<a:accent1><a:srgbClr val="${accent}"/></a:accent1>`);
@@ -555,7 +215,7 @@ export function buildPptx(deck) {
   const pages = flattenPages(deck);
   if (!pages.length) throw new Error('大纲里没有页面，无法导出 PPTX');
   const size = SLIDE_SIZE[deck.aspect] ?? SLIDE_SIZE['16:9'];
-  const template = TEMPLATES[deck.template] ? deck.template : 'plain';
+  const template = PALETTE_NAMES.includes(deck.template) ? deck.template : 'plain';
   const subtitle = deck.subtitle || '';
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 
@@ -593,9 +253,15 @@ export function buildPptx(deck) {
   set('ppt/_rels/presentation.xml.rels', presRels);
 
   // 3. slide 本体 + 各自的 layout 关系
+  const colors = palette(template);
+  const bar = BARS[template] ?? null;
+  const ctx = { size, colors, template, bar, subtitle };
   pages.forEach((page, i) => {
     const n = i + 1;
-    set(`ppt/slides/slide${n}.xml`, slideXml(page, { template, aspect: deck.aspect, subtitle }));
+    set(
+      `ppt/slides/slide${n}.xml`,
+      slideXml(page, ctx, { index: i, total: pages.length }),
+    );
     set(
       `ppt/slides/_rels/slide${n}.xml.rels`,
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
