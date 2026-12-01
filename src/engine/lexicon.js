@@ -17,7 +17,13 @@ export const COMPETENCIES = [
   { name: '原型设计', aliases: ['原型', '原型图', '线框图', 'Axure', 'Figma', '墨刀'], group: '产品' },
   { name: 'PRD', aliases: ['产品需求文档', '需求文档', '需求说明书'], group: '产品' },
   { name: '项目管理', aliases: ['项目推进', '项目协调', '进度管理', '项目落地', '排期'], group: '通用' },
-  { name: '跨部门协作', aliases: ['跨团队协作', '跨部门沟通', '协同推进', '多方协作', '沟通协调'], group: '通用' },
+  {
+    name: '跨部门协作',
+    // 真实简历写的是「与网络上下层部门打通」「与其他第三方厂商进行协作」，
+    // 原来只认「跨部门协作」这个完整说法。
+    aliases: ['跨团队协作', '跨部门沟通', '协同推进', '多方协作', '沟通协调', '跨部门', '跨团队', '协作', '协同'],
+    group: '通用',
+  },
   { name: '用户运营', aliases: ['社群运营', '用户生命周期', '用户分层'], group: '运营' },
   { name: '内容运营', aliases: ['内容策划', '内容生产', '内容策略'], group: '运营' },
   { name: 'B端产品', aliases: ['ToB', 'toB', '企业服务', 'SaaS'], group: '产品' },
@@ -58,7 +64,14 @@ export const COMPETENCIES = [
   { name: '性能优化', aliases: ['性能调优', '优化性能', '压测'], group: '技术' },
   { name: '架构设计', aliases: ['系统设计', '技术方案', '技术选型'], group: '技术' },
   { name: '软件测试', aliases: ['测试用例', '功能测试', '接口测试'], group: '技术' },
-  { name: '自动化测试', aliases: ['自动化', 'UI自动化', '自动化脚本'], group: '技术' },
+  {
+    name: '自动化测试',
+    aliases: ['UI自动化', '自动化脚本', '自动化测试', '接口自动化', '测试框架'],
+    group: '技术',
+    // 「自动化」本身太宽：真实简历里「自动化学院奖学金」「自动化（本科）」都被误判成
+    // 自动化测试经历。改成有条件别名 —— 附近必须出现测试语境才算。
+    weakAliases: [{ term: '自动化', near: ['测试', '用例', '脚本', '回归', '跑测'] }],
+  },
   { name: 'DevOps', aliases: ['CI/CD', '持续集成', 'DevOps', '自动化部署'], group: '技术' },
   { name: 'Linux', aliases: ['linux', 'Shell', 'shell脚本'], group: '技术' },
   { name: 'Git', aliases: ['git', '版本控制'], group: '技术' },
@@ -85,10 +98,16 @@ export const COMPETENCIES = [
   { name: '服务意识', aliases: ['客户服务意识', '服务意识', '客户满意度'], group: '通用' },
   // —— 网络 / 技术支持 / 售前 ——
   { name: '网络工程', aliases: ['数通', '路由器', '交换机', '防火墙', 'TCP/IP', 'WLAN', '无线组网', '组网', '网络调优', 'AC/AP'], group: '技术' },
-  { name: '网络排障', aliases: ['排障', '故障排查', '故障处理', '根因分析', '根因复盘', '问题定位'], group: '技术' },
+  {
+    name: '网络排障',
+    // v1.6：真实简历里写的是「问题分析解决」「失败用例分析」「针对技术问题进行复盘」，
+    // 原来只收「故障处理/问题定位」这类工程黑话，结果一份网络工程师简历被判「完全没有排障经历」。
+    aliases: ['排障', '故障排查', '故障处理', '根因分析', '根因复盘', '问题定位', '问题分析', '问题解决', '问题排查', '故障分析', '失败用例'],
+    group: '技术',
+  },
   { name: '售后支持', aliases: ['售后', '技术支持', '售后支持', '现场实施', '客户支持'], group: '通用' },
   { name: '网络认证', aliases: ['HCIA', 'HCIP', 'HCIE', 'CCNA', 'CCNP'], group: '技术' },
-  { name: '知识库', aliases: ['知识库', '排障手册', '案例库', '文档沉淀', '技术文档'], group: '通用' },
+  { name: '知识库', aliases: ['知识库', '排障手册', '案例库', '文档沉淀', '技术文档', '案例', '经验沉淀', '知识沉淀'], group: '通用' },
   { name: '技术培训', aliases: ['技术培训', '培训赋能', '赋能', '技术分享', '授课'], group: '通用' },
   { name: '售前支持', aliases: ['售前', '售前技术', '售前方案', '技术方案支持'], group: '产品' },
   { name: '招投标', aliases: ['招投标', '投标', '招标', '标书'], group: '通用' },
@@ -167,18 +186,39 @@ export function competencyNames(text) {
   return [...new Set(findCompetencies(text).map((h) => h.name))];
 }
 
-/** 某个能力项的全部写法（含规范名），用于找证据 */
+/** 某个能力项的全部写法（含规范名），用于找证据。只返回「出现即算」的强写法。 */
 export function termsOf(name) {
   const item = COMPETENCIES.find((c) => c.name === name);
   if (!item) return [name];
   return [item.name, ...item.aliases];
 }
 
-/** 该能力是否在文本中出现（任意写法） */
+/** 有条件别名：词出现还不够，附近还得有指定语境词（避免「自动化学院」被当成自动化测试） */
+export function weakTermsOf(name) {
+  const item = COMPETENCIES.find((c) => c.name === name);
+  return item?.weakAliases ?? [];
+}
+
+/** 在 window 个字符内，term 附近是否出现了 near 里的任意词 */
+function termNearContext(text, term, nearTerms, window = 24) {
+  if (!term) return false;
+  const near = nearTerms.map(compactCache).filter((n) => n && n !== term);
+  if (!near.length) return false;
+  let from = 0;
+  for (;;) {
+    const idx = text.indexOf(term, from);
+    if (idx === -1) return false;
+    const around = text.slice(Math.max(0, idx - window), Math.min(text.length, idx + term.length + window));
+    if (near.some((n) => around.includes(n))) return true;
+    from = idx + term.length;
+  }
+}
+
+/** 该能力是否在文本中出现（强写法直接算，条件写法要看上下文） */
 export function mentionsCompetency(text, name) {
   if (!text) return false;
   const lower = compactCache(text);
-  return termsOf(name).some((term) => {
+  const hit = termsOf(name).some((term) => {
     const t = compactCache(term);
     let from = 0;
     for (;;) {
@@ -193,6 +233,9 @@ export function mentionsCompetency(text, name) {
       return true;
     }
   });
+  if (hit) return true;
+  // 有条件别名：词在、附近语境也对，才算
+  return weakTermsOf(name).some((w) => termNearContext(lower, compactCache(w.term), w.near ?? []));
 }
 
 export const GROUP_ORDER = ['产品', '数据', 'AI', '技术', '运营', '行业', '通用'];

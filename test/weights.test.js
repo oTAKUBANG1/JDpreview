@@ -26,7 +26,9 @@ test('权重来源驱动：标题/硬门槛 = 5，任职要求 = 4，纯职责 �
   assert.equal(byName['AI产品'], 5, '标题 + 硬门槛里的 AI 产品应是最高权重');
   assert.equal(byName['大模型'], 5);
   assert.equal(byName['Prompt工程'], 4);
-  assert.equal(byName['跨部门协作'], 4);
+  // v1.6：JD 里「与算法团队协作」（职责）+「跨部门沟通」（任职要求）各出现一次，
+  // 补了「协作」这个别名后 mentions=2，按 weightOf 的「重复出现 +1」升到 5。
+  assert.equal(byName['跨部门协作'], 5, '两处提到协作，权重升一级');
   assert.ok(byName['产品设计'] <= 3, '只在职责区出现的项不该顶到 5');
   assert.equal(jd.core_competencies.find((c) => c.name === 'AI产品').level, 'must');
 });

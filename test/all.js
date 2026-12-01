@@ -3,6 +3,7 @@
 // 单进程运行器功能一致，还能少一次冷启动。
 import './parse.test.js';
 import './weights.test.js';
+import './synonym.test.js';
 import './rewrite.test.js';
 import './import.test.js';
 import './pool.test.js';

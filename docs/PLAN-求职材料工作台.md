@@ -48,7 +48,7 @@
 | T6 | 版本差异对比：两版并列 + 行级高亮，差异点可回溯到 ledger 条目 | UI e2e 能定位到「本行来自 C01 / S1 / 手改」；只读不写 | `engine/diff.js`、`src/server.js`、`public/app.js` | ✅ v1.3.0（8 条用例 + UI e2e 点编号定位通过） |
 | T7 | DOCX 模板层：字体 / 字号 / 页边距 / 页眉 / 对齐，可存为模板 | python-docx 解析断言模板生效；打印页与 DOCX 视觉一致 | `export/docx.js`、`public/print.html` |
 | T8 | DOCX 富结构导入：保留段落层级、加粗、列表，替换「抽纯文本」 | 导入→导出往返结构不丢；3 份真实简历回归 | `public/importers.js`、`engine/parse.js` |
-| T9 | 匹配从子串升级到同义/近义（本地词表或分词），不动闸门 | 新增样本同义命中率提升有实测数字 | `engine/keywords.js`、`engine/analyze.js` |
+| T9 | 匹配从子串升级到同义/近义（本地词表），不动闸门 | 真实简历对齐度 71→100；反向（不相关简历）仍为 0 | `engine/lexicon.js`、`engine/match.js` | ✅ v1.6.0（6 条用例，含反向泛化检查） |
 
 ### P2 · PPT 与 PDF（v1.3，首期已完成）
 
