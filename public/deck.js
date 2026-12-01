@@ -516,7 +516,9 @@ async function importFile(file, onProgress) {
     const result = await fileToText(file, onProgress);
     const box = $('#deckMaterial');
     box.value = box.value.trim() ? `${box.value}\n\n${result.text}` : result.text;
-    status.textContent = `已从 ${result.kind} 导入 ${result.text.length} 字`;
+    const normHint = result.fixed ? ` · 已还原 ${result.fixed} 个异形字` : '';
+    const leftHint = result.remaining?.length ? ` · 还有 ${result.remaining.join('')} 认不出，请核对` : '';
+    status.textContent = `已从 ${result.kind} 导入 ${result.text.length} 字${normHint}${leftHint}`;
   } catch (err) {
     status.textContent = '';
     if (err.message === 'SCANNED_PDF') {

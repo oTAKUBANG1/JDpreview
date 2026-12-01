@@ -309,17 +309,24 @@ function renderMissing(rw, advice) {
   if (!items.length) {
     $('#missing').innerHTML = '<p class="empty">JD 里的能力项都在简历里找到依据了。</p>';
   } else {
+    // 两种「待补」性质完全不同，必须分开排、分开标：
+    // 完全无相关经历 = 真缺口（先补经历）；有经历但缺少量化 = 补个数字就行。
+    const sorted = [...items].sort((a, b) => {
+      const rank = (m) => (m.resume_status === '完全无相关经历' ? 0 : 10) + (m.priority === 'must' ? 0 : 1);
+      return rank(a) - rank(b);
+    });
     $('#missing').innerHTML = `<table>
       <thead><tr><th>#</th><th>JD 要求</th><th>简历现状</th><th>优先级</th></tr></thead>
-      <tbody>${items
-        .map(
-          (m, i) => `<tr>
+      <tbody>${sorted
+        .map((m, i) => {
+          const noEvidence = m.resume_status === '完全无相关经历';
+          return `<tr>
             <td class="mono">${i + 1}</td>
             <td>${esc(m.jd_requirement || m.competency_name)}<br><span class="hint">${esc(m.competency_name || '')} · ${esc(m.competency_id || '')}</span></td>
-            <td>${esc(m.resume_status)}</td>
+            <td><span class="chip ${noEvidence ? 'missing' : 'inferred'}">${noEvidence ? '无依据' : '缺量化'}</span> ${esc(m.resume_status)}</td>
             <td><span class="chip ${m.priority === 'must' ? 'must' : ''}">${esc(m.priority)}</span></td>
-          </tr>`,
-        )
+          </tr>`;
+        })
         .join('')}</tbody></table>`;
   }
 
@@ -443,7 +450,12 @@ async function importFile(field, source) {
     });
     box.value = result.text;
     const hint = result.kind === '图片 OCR' ? '（OCR 结果请先核对再分析）' : '';
-    setImportStatus(field, `已从 ${file.name} 提取 ${result.text.length} 字${hint}`, 'ok');
+    // 真实 PDF 常把汉字映射成部首区的同形字符，看着一样、匹配却全失配；这里如实报出来
+    const normHint = result.fixed ? ` · 已还原 ${result.fixed} 个异形字` : '';
+    const leftHint = result.remaining?.length
+      ? ` · 还有 ${result.remaining.join('')} 认不出，请人工核对`
+      : '';
+    setImportStatus(field, `已从 ${file.name} 提取 ${result.text.length} 字${normHint}${leftHint}${hint}`, leftHint ? 'err' : 'ok');
     if (field === 'jd') schedulePreview();
   } catch (err) {
     if (err.message === 'SCANNED_PDF') {

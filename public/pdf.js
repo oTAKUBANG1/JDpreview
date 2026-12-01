@@ -28,7 +28,9 @@ async function importFile(file) {
     });
     const box = $('#pdfText');
     box.value = result.text;
-    setStatus(`已从 ${result.kind} 提取 ${result.text.length} 字`, 'ok');
+    const normHint = result.fixed ? ` · 已还原 ${result.fixed} 个异形字` : '';
+    const leftHint = result.remaining?.length ? ` · 还有 ${result.remaining.join('')} 认不出，请核对` : '';
+    setStatus(`已从 ${result.kind} 提取 ${result.text.length} 字${normHint}${leftHint}`, leftHint ? 'err' : 'ok');
     setNote(
       result.kind === '图片 OCR'
         ? 'OCR 结果是机器识别的，错字和断行很常见，务必通读一遍再送出去。'

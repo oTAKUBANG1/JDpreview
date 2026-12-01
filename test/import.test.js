@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { htmlToText, extractJdSection, fetchPage, isPrivateAddress } from '../src/fetcher.js';
-import { docxXmlToText } from '../public/importers.js';
+import { docxXmlToText, normalizeImportedText } from '../public/importers.js';
 
 const HTML = `<!doctype html><html><head><title>AI 产品经理 - 某公司</title>
 <script>var x=1;</script><style>.a{color:red}</style></head>
@@ -102,4 +102,56 @@ test('DOCX 正文 XML 转文本：段落换行、去标签、解实体', () => {
     '</w:body></w:document>';
   const text = docxXmlToText(xml);
   assert.equal(text, '负责客服工单系统，覆盖 300 家企业\n提升 20%\n& 其他');
+});
+
+// —— 真实 PDF 的异形字归一化 ——
+// 背景：某份真实简历里「重庆邮电大学」「工作经验」「网络工程师」这些字，
+// 提取出来看着一样，实际码位落在康熙部首区（U+2F00–U+2FDF）。人眼无感，词库匹配全失配。
+test('康熙部首区字符被还原成标准汉字', () => {
+  // ⼤(U+2F24) ⾃(U+2F83) ⼯(U+2F2F) ⽹(U+2F79) 都是部首区的同形字
+  const raw = '\u2F24\u2F83\u2F2F\u2F79';
+  assert.notEqual(raw, '大自工网', '前提：这些码位和标准汉字不是同一个字符');
+  const r = normalizeImportedText(raw);
+  assert.equal(r.text, '大自工网');
+  assert.equal(r.fixed, 4);
+  assert.deepEqual(r.remaining, []);
+});
+
+test('NFKC 覆盖不到的简体部首形有手写映射', () => {
+  const cases = [
+    ['\u2ED3', '长'],
+    ['\u2ED4', '门'],
+    ['\u2ED8', '青'],
+    ['\u2EDB', '风'],
+  ];
+  for (const [raw, want] of cases) {
+    assert.notEqual(raw.normalize('NFKC'), want, `前提：NFKC 不处理 ${raw}`);
+    assert.equal(normalizeImportedText(raw).text, want);
+  }
+  // 真实语句里的效果
+  const r = normalizeImportedText('共\u2ED8团员、\u2EDB险点、部\u2ED4、成\u2ED3');
+  assert.equal(r.text, '共青团员、风险点、部门、成长');
+});
+
+test('归一化不碰标点和正常汉字', () => {
+  const text = '相关课程：自动控制原理/计算机网络；\n工作经验 3 年';
+  const r = normalizeImportedText(text);
+  assert.equal(r.text, text, '全角冒号、斜杠、分号都必须原样保留');
+  assert.equal(r.fixed, 0);
+});
+
+test('认不出的异形字只报告、不猜', () => {
+  // U+2E80（CJK RADICAL REPEAT）既不在手写表里，NFKC 也不处理
+  const raw = '正常文字\u2E80结尾';
+  const r = normalizeImportedText(raw);
+  assert.equal(r.text, raw, '认不出就保持原样，不能瞎映射');
+  assert.deepEqual(r.remaining, ['\u2E80']);
+  assert.equal(r.fixed, 0);
+});
+
+test('整段真实简历片段：异形字还原后能和正常写法比对', () => {
+  const raw = '\u5DE5\u4F5C\u7ECF\u9A8C\n\u7F51\u7EDC\u5DE5\u7A0B\u5E08';
+  const r = normalizeImportedText(raw);
+  assert.equal(r.text.includes('工作经验'), true);
+  assert.equal(r.text.includes('网络工程师'), true);
 });

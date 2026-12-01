@@ -154,12 +154,55 @@ export async function imageToText(file, onProgress = () => {}) {
   return { text, confidence: data.confidence };
 }
 
+// ---------- 文字归一化 ----------
+// 真实 PDF 里常见的坑：字体把常用汉字映射成「康熙部首 / CJK 兼容汉字」区的同形字符，
+// 提取出来看着像「工业大学」，实际码位是 U+2F24（KANGXI RADICAL BIG）而不是 U+5927。
+// 人眼看着一样，但词库匹配、去重、闸门比对全部失配 —— 所以导入后必须归一化。
+//
+// 只动这三块区的字符，标点和其余汉字原样保留（全量 NFKC 会把「：」改成「:」，改原文不值得）。
+
+// NFKC 没覆盖的那几个简体部首形。按 Unicode 字面名（LONG/GATE/BLUE/WIND）对到对应汉字；
+// 拿不准的一律不写进表 —— 映射错了比不映射更糟，剩下的会作为 remaining 交给人核对。
+const RADICAL_FIX = {
+  '\u2ED3': '长',
+  '\u2ED4': '门',
+  '\u2ED8': '青',
+  '\u2EDB': '风',
+};
+
+const RADICAL_RE = /[\u2E80-\u2EFF\u2F00-\u2FDF\uF900-\uFAFF]/gu;
+
+function isRadicalArea(ch) {
+  const cp = ch.codePointAt(0);
+  return (cp >= 0x2e80 && cp <= 0x2eff) || (cp >= 0x2f00 && cp <= 0x2fdf) || (cp >= 0xf900 && cp <= 0xfaff);
+}
+
+/**
+ * @returns {{text: string, fixed: number, remaining: string[]}}
+ *   fixed 已还原的字符数，remaining 是仍然认不出的字符（交给人工核对，不猜）
+ */
+export function normalizeImportedText(text) {
+  const source = String(text ?? '');
+  let fixed = 0;
+  const text2 = source.replace(RADICAL_RE, (ch) => {
+    const mapped = RADICAL_FIX[ch] ?? ch.normalize('NFKC');
+    if (mapped !== ch) fixed += 1;
+    return mapped;
+  });
+  const remaining = [...new Set([...text2].filter(isRadicalArea))];
+  return { text: text2, fixed, remaining };
+}
+
 // ---------- 统一入口 ----------
 export async function fileToText(file, onProgress) {
   const name = file.name.toLowerCase();
-  if (name.endsWith('.pdf')) return { ...(await pdfToText(file)), kind: 'PDF' };
-  if (name.endsWith('.docx')) return { ...(await docxToText(file)), kind: 'DOCX' };
-  if (file.type.startsWith('image/')) return { ...(await imageToText(file, onProgress)), kind: '图片 OCR' };
-  if (name.endsWith('.doc')) throw new Error('旧版 .doc 不支持，请另存为 .docx 或 PDF');
-  throw new Error('只支持 PDF、DOCX 和图片（PNG/JPG）');
+  let raw;
+  if (name.endsWith('.pdf')) raw = { ...(await pdfToText(file)), kind: 'PDF' };
+  else if (name.endsWith('.docx')) raw = { ...(await docxToText(file)), kind: 'DOCX' };
+  else if (file.type.startsWith('image/')) raw = { ...(await imageToText(file, onProgress)), kind: '图片 OCR' };
+  else if (name.endsWith('.doc')) throw new Error('旧版 .doc 不支持，请另存为 .docx 或 PDF');
+  else throw new Error('只支持 PDF、DOCX 和图片（PNG/JPG）');
+
+  const normalized = normalizeImportedText(raw.text);
+  return { ...raw, text: normalized.text, fixed: normalized.fixed, remaining: normalized.remaining };
 }
