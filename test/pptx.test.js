@@ -56,10 +56,18 @@ test('content types 覆盖每一个被引用的 part', () => {
   const buf = buildPptx(DECK);
   const entries = readZipEntries(buf);
   const ct = entries.get('[Content_Types].xml').toString('utf8');
+  // OPC 允许两种声明方式：逐 part 的 Override，或按扩展名的 Default。
+  // 骨架里的 printerSettings.bin 就是走 Default 的，所以不能只认 Override。
+  const defaultExts = new Set(
+    [...ct.matchAll(/<Default Extension="([^"]+)"/g)].map((m) => m[1].toLowerCase()),
+  );
   for (const name of entries.keys()) {
     if (name.endsWith('.rels')) continue;
     if (name === '[Content_Types].xml') continue;
-    assert.ok(ct.includes(`PartName="/${name}"`), `Content_Types 未声明 ${name}`);
+    const byOverride = ct.includes(`PartName="/${name}"`);
+    const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
+    const byDefault = defaultExts.has(ext);
+    assert.ok(byOverride || byDefault, `Content_Types 未声明 ${name}`);
   }
 });
 
@@ -68,7 +76,8 @@ test('每个 slide 都有指向 layout 的关系，否则 PowerPoint 会报内�
   const entries = readZipEntries(buf);
   for (let i = 1; i <= DECK.total_pages; i += 1) {
     const rels = entries.get(`ppt/slides/_rels/slide${i}.xml.rels`).toString('utf8');
-    assert.match(rels, /Target="\.\.\/slideLayouts\/slideLayout1\.xml"/);
+    // v1.7 起用骨架里的 Title and Content 版式（layout2），不再自带 layout1
+    assert.match(rels, /Target="\.\.\/slideLayouts\/slideLayout\d+\.xml"/);
   }
 });
 
@@ -115,6 +124,20 @@ test('两套模板产出的文件不同，但结构一致', () => {
 });
 
 // —— v1.5 页面类型 ——
+test('新增 PPT 主题通过白名单，且主题色、结构页底色写入实际 PPTX', () => {
+  const colors = { cobalt: '2563EB', forest: '166534', editorial: 'C2410C' };
+  for (const [template, color] of Object.entries(colors)) {
+    const normalized = normalizeDeck({ ...DECK, template });
+    assert.equal(normalized.template, template);
+    const files = readZipEntries(buildPptx(normalized));
+    const theme = files.get('ppt/theme/theme1.xml').toString('utf8');
+    const cover = files.get('ppt/slides/slide1.xml').toString('utf8');
+    assert.ok(theme.includes(color), `${template} theme color`);
+    assert.ok(cover.includes('<p:bg>'), `${template} cover background`);
+  }
+  assert.equal(normalizeDeck({ ...DECK, template: 'unknown' }).template, 'plain');
+});
+
 test('封面 / 目录 / 章节 / 结尾 各出一套版式，不是同一个模板套到底', () => {
   const deck = outlineFromMaterial({
     title: '季度复盘',

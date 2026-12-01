@@ -1,0 +1,67 @@
+// 模板样稿：同一份内容跑遍所有模板，产出真实文件，供人工对比。
+//
+// 这不是产品功能，是**设计验证物**：用来回答「哪套模板值得留、效果够不够主流」。
+// 产出目录 docs/templates/samples/（入库，方便回看），预览图另由 PowerPoint/Word 转 PDF 生成。
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { buildPptx } from '../src/export/pptx.js';
+import { buildDocx, DOCX_TEMPLATES } from '../src/export/docx.js';
+import { outlineFromMaterial } from '../src/deck/outline.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(ROOT, 'docs/templates/samples');
+mkdirSync(OUT, { recursive: true });
+
+// —— 同一份示例内容 ——
+// PPT：一份 4 节的演示，覆盖封面/目录/章节/内容/结尾全部页面类型
+const DECK_MATERIAL = `## 背景
+上季度新客获取成本 120 元，比去年同期高 18%
+落地页跳出率 62%，移动端更高
+## 本季度做了什么
+把注册流程从五步压到三步，转化率从 3.2% 升到 4.1%
+重写定价页文案，客单价提升 6%
+## 还没解决的问题
+客服人力只够支撑两个班次，晚间接线率不到 40%
+退款流程要人工审批，平均耗时两天
+## 下季度计划
+把晚间接线率补到 80%
+退款流程做成自助，目标压缩到半天`;
+
+// Word：一份真实简历的节选，含长短不一的条目，用来观察溢出和层级
+const RESUME_TEXT = readFileSync(resolve(ROOT, 'tmp/ui/real-resume-text.txt'), 'utf8')
+  .split('\n')
+  .slice(0, 34)
+  .join('\n');
+
+// PPTX：现有全部模板
+const PPTX_TEMPLATES = ['plain', 'accent', 'cobalt', 'forest', 'editorial'];
+const pptxReport = [];
+for (const tpl of PPTX_TEMPLATES) {
+  const deck = outlineFromMaterial({ title: '增长复盘与下季度计划', material: DECK_MATERIAL }).deck;
+  const buf = buildPptx({ ...deck, template: tpl });
+  const name = `pptx-${tpl}.pptx`;
+  writeFileSync(resolve(OUT, name), buf);
+  pptxReport.push({ template: tpl, file: name, bytes: buf.length, pages: deck.total_pages });
+}
+
+// DOCX：现有全部排版模板
+const docxTemplates = Object.keys(DOCX_TEMPLATES);
+const docxReport = [];
+for (const tpl of docxTemplates) {
+  const buf = buildDocx({ text: RESUME_TEXT, title: '许国礼 · 网络工程师', template: tpl });
+  const name = `docx-${tpl}.docx`;
+  writeFileSync(resolve(OUT, name), buf);
+  docxReport.push({
+    template: tpl,
+    label: DOCX_TEMPLATES[tpl].label ?? tpl,
+    file: name,
+    bytes: buf.length,
+  });
+}
+
+console.log('=== PPTX 样稿 ===');
+for (const r of pptxReport) console.log(`  ${r.file.padEnd(22)} ${String(r.bytes).padStart(7)} B  ${r.pages} 页`);
+console.log('=== DOCX 样稿 ===');
+for (const r of docxReport) console.log(`  ${r.file.padEnd(22)} ${String(r.bytes).padStart(7)} B  ${r.label}`);
+console.log(`\n产出目录：${OUT}`);

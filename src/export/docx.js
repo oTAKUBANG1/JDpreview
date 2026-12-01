@@ -29,15 +29,23 @@ function paragraph(inner, pPr = '') {
 }
 
 /** 文本 → 段落 XML。空行不生成段落（靠段后距拉开），避免分页时出现半屏空白。 */
-export function textToParagraphs(text) {
+export function textToParagraphs(text, template) {
   const out = [];
+  let firstContent = true;
   for (const raw of String(text ?? '').split('\n')) {
     const line = raw.trim();
     if (!line) continue;
     if (line.startsWith('## ')) {
+      firstContent = false;
       out.push(paragraph(run(line.slice(3).trim()), '<w:pStyle w:val="Heading1"/>'));
       continue;
     }
+    if (firstContent && template?.nameColor) {
+      out.push(paragraph(run(line), '<w:pStyle w:val="ResumeName"/>'));
+      firstContent = false;
+      continue;
+    }
+    firstContent = false;
     if (/^[-–—•·]\s+/.test(line)) {
       const body = line.replace(/^[-–—•·]\s+/, '');
       out.push(
@@ -84,6 +92,21 @@ export const DOCX_TEMPLATES = {
     margins: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
     header: '简历',
   },
+  ats: {
+    label: 'ATS 友好（单栏）', font: { ascii: 'Arial', eastAsia: '等线' },
+    size: 21, lineHeight: 290, spacingAfter: 72,
+    margins: { top: 1020, right: 1134, bottom: 1020, left: 1134 }, header: '', headingColor: '111827', nameColor: '111827',
+  },
+  blue: {
+    label: '商务蓝', font: { ascii: 'Aptos', eastAsia: '微软雅黑' },
+    size: 21, lineHeight: 300, spacingAfter: 85,
+    margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 }, header: '', headingColor: '1D4ED8', nameColor: '1D4ED8',
+  },
+  teal: {
+    label: '沉静青绿', font: { ascii: 'Calibri', eastAsia: '等线' },
+    size: 21, lineHeight: 312, spacingAfter: 92,
+    margins: { top: 1180, right: 1180, bottom: 1180, left: 1180 }, header: '', headingColor: '0F766E', nameColor: '0F766E',
+  },
 };
 
 export function getDocxTemplate(name) {
@@ -99,7 +122,7 @@ export function documentXml(text, template) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"${nsR}>
   <w:body>
-    ${textToParagraphs(text)}
+    ${textToParagraphs(text, tpl)}
     <w:sectPr>${headerRef}
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="851" w:footer="992" w:gutter="0"/>
@@ -136,8 +159,9 @@ function stylesXml(template) {
       <w:keepNext/><w:spacing w:before="240" w:after="120"/>
       <w:outlineLvl w:val="0"/>
     </w:pPr>
-    <w:rPr><w:b/><w:bCs/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr>
+    <w:rPr><w:b/><w:bCs/>${tpl.headingColor ? `<w:color w:val="${tpl.headingColor}"/>` : ''}<w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr>
   </w:style>
+  ${tpl.nameColor ? `<w:style w:type="paragraph" w:styleId="ResumeName"><w:name w:val="Resume Name"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="180"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="${tpl.nameColor}"/><w:sz w:val="34"/><w:szCs w:val="34"/></w:rPr></w:style>` : ''}
   <w:style w:type="paragraph" w:styleId="ListParagraph">
     <w:name w:val="List Paragraph"/>
     <w:basedOn w:val="Normal"/>

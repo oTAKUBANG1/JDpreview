@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>模板样稿对比 · JDpreview</title>
+    <style>
+      :root { --ink: #182238; --muted: #788399; --line: #e7eaf1; --bg: #f5f7fb; --accent: #5367e8; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 "Microsoft YaHei", system-ui, sans-serif; }
+      .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 60px; }
+      h1 { font-size: 26px; margin: 0 0 6px; }
+      h2 { font-size: 17px; margin: 34px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+      .sub { color: var(--muted); font-size: 13px; margin: 0 0 6px; }
+      .note { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 16px 0 8px; font-size: 13px; color: #4b5568; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+      .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+      .card header { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .card header b { font-size: 14px; }
+      .card header span { color: var(--muted); font-size: 11.5px; }
+      .card img { width: 100%; display: block; border-bottom: 1px solid #f0f2f6; }
+      .card .files { padding: 10px 14px; display: flex; gap: 10px; flex-wrap: wrap; }
+      .card .files a { font-size: 12px; color: var(--accent); text-decoration: none; }
+      .card .files a:hover { text-decoration: underline; }
+      table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+      th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: top; }
+      th { color: var(--muted); font-weight: 500; font-size: 12px; background: #fafbfe; }
+      tr:last-child td { border-bottom: 0; }
+      code { background: #f1f3f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+      .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; border: 1px solid rgba(0,0,0,.08); }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>模板样稿对比</h1>
+      <p class="sub">同一份内容，跑遍所有模板。图片由 PowerPoint / Word 直接导出，不是网页模拟。</p>
+
+      <div class="note">
+        <b>怎么用</b>：先看图判断风格，再点「打开原文件」在 WPS / Office 里核对文字能不能选、形状能不能拖、长内容有没有溢出。
+        图只能看风格，<b>能不能编辑必须打开原文件确认</b>。
+      </div>
+
+      <h2>PPTX（5 套 · 每套 11 页 · 16:9）</h2>
+      <p class="sub">内容固定：封面 / 目录 / 4 节（章节页 + 内容页）/ 结尾。差异只在配色、装饰和结构页底色。</p>
+      <div class="grid">
+        <article class="card">
+          <header><b>plain · 朴素</b><span>白底深字 · 无装饰</span></header>
+          <img src="preview/pptx-plain-01.png" alt="plain 封面" />
+          <img src="preview/pptx-plain-04.png" alt="plain 内容页" />
+          <div class="files"><a href="samples/pptx-plain.pptx">打开原文件</a><a href="preview/pptx-plain.pdf">看整份 PDF</a></div>
+        </article>
+        <article class="card">
+          <header><b>accent · 青绿</b><span>顶部色条</span></header>
+          <img src="preview/pptx-accent-01.png" alt="accent 封面" />
+          <img src="preview/pptx-accent-04.png" alt="accent 内容页" />
+          <div class="files"><a href="samples/pptx-accent.pptx">打开原文件</a><a href="preview/pptx-accent.pdf">看整份 PDF</a></div>
+        </article>
+        <article class="card">
+          <header><b>cobalt · 商务蓝</b><span>细色条 · 清晰稳重</span></header>
+          <img src="preview/pptx-cobalt-01.png" alt="cobalt 封面" />
+          <img src="preview/pptx-cobalt-04.png" alt="cobalt 内容页" />
+          <div class="files"><a href="samples/pptx-cobalt.pptx">打开原文件</a><a href="preview/pptx-cobalt.pdf">看整份 PDF</a></div>
+        </article>
+        <article class="card">
+          <header><b>forest · 森林绿</b><span>自然克制</span></header>
+          <img src="preview/pptx-forest-01.png" alt="forest 封面" />
+          <img src="preview/pptx-forest-04.png" alt="forest 内容页" />
+          <div class="files"><a href="samples/pptx-forest.pptx">打开原文件</a><a href="preview/pptx-forest.pdf">看整份 PDF</a></div>
+        </article>
+        <article class="card">
+          <header><b>editorial · 暖橙</b><span>编辑风格 · 偏纸感</span></header>
+          <img src="preview/pptx-editorial-01.png" alt="editorial 封面" />
+          <img src="preview/pptx-editorial-04.png" alt="editorial 内容页" />
+          <div class="files"><a href="samples/pptx-editorial.pptx">打开原文件</a><a href="preview/pptx-editorial.pdf">看整份 PDF</a></div>
+        </article>
+      </div>
+
+      <h2>Word（6 套 · 同一份 34 段简历）</h2>
+      <p class="sub">内容固定，只换字体 / 字号 / 行距 / 页边距 / 页眉 / 区块标题颜色。Word 没法直接导出图片，所以给 PDF。</p>
+      <table>
+        <thead><tr><th>模板</th><th>定位</th><th>关键参数</th><th>看</th></tr></thead>
+        <tbody>
+          <tr><td><b>plain</b> 朴素</td><td>通用默认</td><td>等线 10.5pt · 行距 1.25 · 页边距 2cm</td><td><a href="samples/docx-plain.docx">DOCX</a> · <a href="preview/docx-plain.pdf">PDF</a></td></tr>
+          <tr><td><b>compact</b> 紧凑</td><td>内容多的资深简历</td><td>雅黑 10pt · 行距 1.15 · 页边距 1.6cm</td><td><a href="samples/docx-compact.docx">DOCX</a> · <a href="preview/docx-compact.pdf">PDF</a></td></tr>
+          <tr><td><b>roomy</b> 舒展</td><td>人眼看为主</td><td>宋体 11pt · 行距 1.5 · 页边距 2.5cm · 带页眉</td><td><a href="samples/docx-roomy.docx">DOCX</a> · <a href="preview/docx-roomy.pdf">PDF</a></td></tr>
+          <tr><td><b>ats</b> ATS 友好</td><td>过机器筛选</td><td>Arial + 等线 10.5pt · 单栏 · 窄上下边距</td><td><a href="samples/docx-ats.docx">DOCX</a> · <a href="preview/docx-ats.pdf">PDF</a></td></tr>
+          <tr><td><b>blue</b> 商务蓝</td><td>偏对外/商务岗</td><td>Aptos + 雅黑 · 标题带色</td><td><a href="samples/docx-blue.docx">DOCX</a> · <a href="preview/docx-blue.pdf">PDF</a></td></tr>
+          <tr><td><b>teal</b> 沉静青绿</td><td>偏设计/产品岗</td><td>雅黑 · 标题带青绿色</td><td><a href="samples/docx-teal.docx">DOCX</a> · <a href="preview/docx-teal.pdf">PDF</a></td></tr>
+        </tbody>
+      </table>
+
+      <h2>这次验证到的和没验证到的</h2>
+      <table>
+        <thead><tr><th>项</th><th>结论</th></tr></thead>
+        <tbody>
+          <tr><td>5 套 PPTX 能被 PowerPoint 打开</td><td>✅ 真机验证，全部 11 页、960×540</td></tr>
+          <tr><td>6 套 DOCX 能被 Word 打开</td><td>✅ 真机验证，全部 34 段、2 页</td></tr>
+          <tr><td>文字、形状可编辑</td><td>✅ 占位符 + 文本框 + 矩形，都是原生对象，不是图片</td></tr>
+          <tr><td>表格</td><td>❌ 不支持（两类格式都没有表格版式）</td></tr>
+          <tr><td>长内容溢出</td><td>⚠️ DOCX 转 PDF 后是 2 页，没有明显断行问题；但更长内容（3 页以上）没测</td></tr>
+          <tr><td>WPS 打开</td><td>❌ 未测（这台机器只有 Office）</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </body>
+</html>

@@ -8,8 +8,24 @@
 // 不做母版、不做动画、不做 SmartArt；文字都是可编辑的文本框，但**不承诺**任何版式还原——
 // 因为导出的文件是重新排的，不是对已有 PPTX 做保真解析。
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { zipSync } from '../export/zip.js';
+import { unzipEntries } from './unzip.js';
 import { flattenPages } from '../deck/outline.js';
+
+// 骨架：master + 11 个 layout + theme + contentTypes 这套结构由 python-pptx 在构建期生成
+// （scripts/build-pptx-base.mjs）。不是我们手搓的 —— 手搓的版本 PowerPoint 打不开（见 CHANGELOG v1.7.0），
+// 排查后确认问题在骨架层，所以这一层交给标准实现兜底，我们只负责往里填 slide 和主题参数。
+// 来源：python-pptx（MIT），生成的是 ECMA-376 标准结构，不含任何第三方设计素材。
+const BASE_PPTX = fileURLToPath(new URL('../../assets/pptx-base.pptx', import.meta.url));
+const SLIDE_LAYOUT_TARGET = '../slideLayouts/slideLayout2.xml'; // python-pptx 默认模板的 Title and Content
+const SLIDE_REL_BASE = 100;
+let baseCache = null;
+function loadBase() {
+  if (!baseCache) baseCache = unzipEntries(readFileSync(BASE_PPTX));
+  return baseCache;
+}
 
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -40,8 +56,11 @@ export const SLIDE_SIZE = {
 };
 
 const TEMPLATES = {
-  plain: { bar: null, titleColor: '1F2937', bodyColor: '374151', bulletColor: '0F766E' },
-  accent: { bar: { color: '0F766E', cy: 457200 }, titleColor: '0F766E', bodyColor: '374151', bulletColor: '0F766E' },
+  plain: { bar: null, titleColor: '1F2937', bodyColor: '374151', bulletColor: '0F766E', bg: 'FFFFFF', soft: 'F3F4F6' },
+  accent: { bar: { color: '0F766E', cy: 457200 }, titleColor: '0F766E', bodyColor: '374151', bulletColor: '0F766E', bg: 'FFFFFF', soft: 'F0FDFA' },
+  cobalt: { bar: { color: '2563EB', cy: 152400 }, titleColor: '1D4ED8', bodyColor: '334155', bulletColor: '2563EB', bg: 'FFFFFF', soft: 'EFF6FF' },
+  forest: { bar: { color: '166534', cy: 304800 }, titleColor: '166534', bodyColor: '334155', bulletColor: '166534', bg: 'FFFFFF', soft: 'F0FDF4' },
+  editorial: { bar: { color: '9A3412', cy: 457200 }, titleColor: '7C2D12', bodyColor: '292524', bulletColor: 'C2410C', bg: 'FFFCF8', soft: 'FFF7ED' },
 };
 
 export function esc(text) {
@@ -54,7 +73,7 @@ export function esc(text) {
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 }
 
-function run(text, { sz, b, color, font = '+mn-ea' }) {
+function run(text, { sz, b, color }) {
   const attrs = [
     'lang="zh-CN"',
     'altLang="en-US"',
@@ -64,7 +83,7 @@ function run(text, { sz, b, color, font = '+mn-ea' }) {
   ]
     .filter(Boolean)
     .join(' ');
-  return `<a:r><a:rPr ${attrs}><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="${font}"/><a:ea typeface="${font}"/></a:rPr><a:t>${esc(text)}</a:t></a:r>`;
+  return `<a:r><a:rPr ${attrs}><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:rPr><a:t>${esc(text)}</a:t></a:r>`;
 }
 
 function emptyP() {
@@ -74,7 +93,8 @@ function emptyP() {
 function titleBody(title, tpl, sz) {
   const color = TEMPLATES[tpl]?.titleColor ?? TEMPLATES.plain.titleColor;
   if (!String(title ?? '').trim()) return emptyP();
-  return `<a:p>${run(title, { sz, b: true, color })}</a:p>`;
+  // 显式左对齐：骨架的 Title and Content 版式把标题设成居中，内容页跟着继承会歪
+  return `<a:p><a:pPr algn="l"/>${run(title, { sz, b: true, color })}</a:p>`;
 }
 
 function bulletsBody(bullets, tpl, sz) {
@@ -95,6 +115,12 @@ function bulletsBody(bullets, tpl, sz) {
 function spTreeHeader() {
   return `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
       <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>`;
+}
+
+/** 为结构页提供轻量底色，导出与预览共用主题色。 */
+function slideBackground(tpl, type) {
+  const fill = type === 'cover' || type === 'section' || type === 'end' ? tpl.soft : tpl.bg;
+  return `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${fill}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
 }
 
 /** 装饰条：只有 accent 模板有，纯色矩形，不参与文字 */
@@ -151,6 +177,7 @@ function slideXml(page, { template, aspect, subtitle = '' }) {
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
   <p:cSld>
+    ${slideBackground(TEMPLATES[tpl], type)}
     <p:spTree>
       ${spTreeHeader()}
       ${decorBar(tpl, size)}
@@ -193,6 +220,7 @@ function slideXml(page, { template, aspect, subtitle = '' }) {
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
   <p:cSld>
+    ${slideBackground(TEMPLATES[tpl], type)}
     <p:spTree>
       ${spTreeHeader()}
       ${decorBar(tpl, size)}
@@ -219,6 +247,7 @@ function slideXml(page, { template, aspect, subtitle = '' }) {
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
   <p:cSld>
+    ${slideBackground(TEMPLATES[tpl], type)}
     <p:spTree>
       ${spTreeHeader()}
       ${decorBar(tpl, size)}
@@ -250,6 +279,7 @@ function slideXml(page, { template, aspect, subtitle = '' }) {
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
   <p:cSld>
+    ${slideBackground(TEMPLATES[tpl], type)}
     <p:spTree>
       ${spTreeHeader()}
       ${decorBar(tpl, size)}
@@ -378,23 +408,24 @@ function slideMasterXml(size) {
   <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
   <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>
   <p:txStyles>
-    <p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3600" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-ea"/><a:ea typeface="+mn-ea"/></a:defRPr></a:lvl1pPr></p:titleStyle>
-    <p:bodyStyle><a:lvl1pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-ea"/><a:ea typeface="+mn-ea"/></a:defRPr></a:lvl1pPr></p:bodyStyle>
+    <p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3600" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:defRPr></a:lvl1pPr></p:titleStyle>
+    <p:bodyStyle><a:lvl1pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="•"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:defRPr></a:lvl1pPr></p:bodyStyle>
     <p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr></p:otherStyle>
   </p:txStyles>
 </p:sldMaster>`;
 }
 
-function themeXml() {
+function themeXml(template) {
+  const t = TEMPLATES[template] ?? TEMPLATES.plain;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="${NS_A}" name="JDpreview">
   <a:themeElements>
     <a:clrScheme name="JDpreview">
-      <a:dk1><a:srgbClr val="1F2937"/></a:dk1>
-      <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
-      <a:dk2><a:srgbClr val="374151"/></a:dk2>
-      <a:lt2><a:srgbClr val="F3F4F6"/></a:lt2>
-      <a:accent1><a:srgbClr val="0F766E"/></a:accent1>
+      <a:dk1><a:srgbClr val="${t.titleColor}"/></a:dk1>
+      <a:lt1><a:srgbClr val="${t.bg}"/></a:lt1>
+      <a:dk2><a:srgbClr val="${t.bodyColor}"/></a:dk2>
+      <a:lt2><a:srgbClr val="${t.soft}"/></a:lt2>
+      <a:accent1><a:srgbClr val="${t.bulletColor}"/></a:accent1>
       <a:accent2><a:srgbClr val="0EA5E9"/></a:accent2>
       <a:accent3><a:srgbClr val="F59E0B"/></a:accent3>
       <a:accent4><a:srgbClr val="10B981"/></a:accent4>
@@ -500,97 +531,102 @@ function contentTypes(slideCount) {
  * @param {object} deck 已 normalize 的大纲
  * @returns {Buffer} .pptx
  */
+// —— 主题：只改配色和字体，结构沿用骨架 ——
+// 为什么不一并重写 theme：theme 的结构自己写很容易踩 PowerPoint 的校验（这次排查就吃过亏），
+// 而配色和字体只受数值影响，改这两处风险最低。
+function applyTheme(themeXml, template) {
+  const t = TEMPLATES[template] ?? TEMPLATES.plain;
+  const accent = t.bulletColor || t.titleColor;
+  const ea = '微软雅黑';
+  let out = themeXml;
+  out = out.replace(/<a:accent1>[\s\S]*?<\/a:accent1>/, `<a:accent1><a:srgbClr val="${accent}"/></a:accent1>`);
+  for (const block of ['majorFont', 'minorFont']) {
+    out = out.replace(new RegExp(`<a:${block}>[\\s\\S]*?</a:${block}>`), (m) =>
+      m
+        // a:ea 在 Office 默认主题里是空串，中文实际走 script="Hans" 那条 —— 两处都要改
+        .replace(/<a:ea typeface="[^"]*"\/>/, `<a:ea typeface="${ea}"/>`)
+        .replace(/<a:font script="Hans" typeface="[^"]*"\/>/, `<a:font script="Hans" typeface="${ea}"/>`),
+    );
+  }
+  return out;
+}
+
 export function buildPptx(deck) {
   const pages = flattenPages(deck);
   if (!pages.length) throw new Error('大纲里没有页面，无法导出 PPTX');
   const size = SLIDE_SIZE[deck.aspect] ?? SLIDE_SIZE['16:9'];
   const template = TEMPLATES[deck.template] ? deck.template : 'plain';
+  const subtitle = deck.subtitle || '';
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 
-  const files = [
-    { name: '[Content_Types].xml', data: contentTypes(pages.length) },
-    {
-      name: '_rels/.rels',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="${NS_PKG_REL}">
-  <Relationship Id="rId1" Type="${NS_R}/officeDocument" Target="ppt/presentation.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
-  <Relationship Id="rId3" Type="${NS_R}/extended-properties" Target="docProps/app.xml"/>
-</Relationships>`,
-    },
-    { name: 'ppt/presentation.xml', data: presentationXml(pages.length, size) },
-    { name: 'ppt/_rels/presentation.xml.rels', data: presentationRels(pages.length) },
-    {
-      name: 'ppt/presProps.xml',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:presentationPr xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}"/>`,
-    },
-    {
-      name: 'ppt/viewProps.xml',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:viewPr xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
-  <p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr>
-  <p:gridSpacing cx="72008" cy="72008"/>
-</p:viewPr>`,
-    },
-    {
-      name: 'ppt/tableStyles.xml',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<a:tblStyleLst xmlns:a="${NS_A}" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>`,
-    },
-    { name: 'ppt/theme/theme1.xml', data: themeXml() },
-    { name: 'ppt/slideMasters/slideMaster1.xml', data: slideMasterXml(size) },
-    {
-      name: 'ppt/slideMasters/_rels/slideMaster1.xml.rels',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="${NS_PKG_REL}">
-  <Relationship Id="rId1" Type="${NS_R}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
-  <Relationship Id="rId2" Type="${NS_R}/theme" Target="../theme/theme1.xml"/>
-</Relationships>`,
-    },
-    { name: 'ppt/slideLayouts/slideLayout1.xml', data: slideLayoutXml(size) },
-    {
-      name: 'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="${NS_PKG_REL}">
-  <Relationship Id="rId1" Type="${NS_R}/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
-</Relationships>`,
-    },
-    {
-      name: 'docProps/core.xml',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <dc:title>${esc(deck.title)}</dc:title>
-  <dc:creator>简历 × JD 对齐 Agent</dc:creator>
-  <cp:lastModifiedBy>简历 × JD 对齐 Agent</cp:lastModifiedBy>
-  <dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created>
-  <dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified>
-</cp:coreProperties>`,
-    },
-    {
-      name: 'docProps/app.xml',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
-  <Application>JDpreview</Application>
-  <Slides>${pages.length}</Slides>
-</Properties>`,
-    },
-  ];
+  const base = loadBase();
+  const files = [...base.entries()].map(([name, data]) => ({ name, data }));
+  const set = (name, data) => {
+    const i = files.findIndex((f) => f.name === name);
+    if (i < 0) files.push({ name, data });
+    else files[i] = { name, data };
+  };
+  const get = (name) => {
+    const f = files.find((x) => x.name === name);
+    return f ? f.data.toString('utf8') : '';
+  };
 
+  // 1. presentation：挂 slide 列表 + 设画幅
+  let pres = get('ppt/presentation.xml');
+  const idList = pages
+    .map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${SLIDE_REL_BASE + i}"/>`)
+    .join('');
+  pres = pres.replace(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/, '');
+  pres = pres.replace('</p:sldMasterIdLst>', `</p:sldMasterIdLst><p:sldIdLst>${idList}</p:sldIdLst>`);
+  pres = pres.replace(/<p:sldSz[^/]*\/>/, `<p:sldSz cx="${size.cx}" cy="${size.cy}"/>`);
+  set('ppt/presentation.xml', pres);
+
+  // 2. presentation 关系：每个 slide 一条
+  let presRels = get('ppt/_rels/presentation.xml.rels');
+  const slideRels = pages
+    .map(
+      (_, i) =>
+        `<Relationship Id="rId${SLIDE_REL_BASE + i}" Type="${NS_R}/slide" Target="slides/slide${i + 1}.xml"/>`,
+    )
+    .join('');
+  presRels = presRels.replace('</Relationships>', `${slideRels}</Relationships>`);
+  set('ppt/_rels/presentation.xml.rels', presRels);
+
+  // 3. slide 本体 + 各自的 layout 关系
   pages.forEach((page, i) => {
     const n = i + 1;
-    files.push({
-      name: `ppt/slides/slide${n}.xml`,
-      data: slideXml(page, { template, aspect: deck.aspect, subtitle: deck.subtitle || '' }),
-    });
-    files.push({
-      name: `ppt/slides/_rels/slide${n}.xml.rels`,
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    set(`ppt/slides/slide${n}.xml`, slideXml(page, { template, aspect: deck.aspect, subtitle }));
+    set(
+      `ppt/slides/_rels/slide${n}.xml.rels`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="${NS_PKG_REL}">
-  <Relationship Id="rId1" Type="${NS_R}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId1" Type="${NS_R}/slideLayout" Target="${SLIDE_LAYOUT_TARGET}"/>
 </Relationships>`,
-    });
+    );
   });
+
+  // 4. contentTypes：补 slide 声明
+  let ct = get('[Content_Types].xml');
+  const overrides = pages
+    .map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${MIME.slide}"/>`)
+    .join('');
+  ct = ct.replace('</Types>', `${overrides}</Types>`);
+  set('[Content_Types].xml', ct);
+
+  // 5. 主题：只改配色和字体
+  set('ppt/theme/theme1.xml', applyTheme(get('ppt/theme/theme1.xml'), template));
+
+  // 6. 文档属性：标题跟着演示标题走
+  let core = get('docProps/core.xml');
+  if (core) {
+    core = core
+      .replace(/<dc:title>[\s\S]*?<\/dc:title>/, `<dc:title>${esc(deck.title)}</dc:title>`)
+      .replace(
+        /<dcterms:modified[^>]*>[\s\S]*?<\/dcterms:modified>/,
+        `<dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified>`,
+      );
+    set('docProps/core.xml', core);
+  }
 
   return zipSync(files);
 }

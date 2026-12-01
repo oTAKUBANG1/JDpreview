@@ -306,6 +306,18 @@ test('三套模板产出不同的 XML：字体、字号、页边距确实变了'
   assert.ok(rels.includes('header1.xml'));
 });
 
+test('新增 DOCX 模板在章节标题样式中应用各自强调色', () => {
+  const text = '张三\n## 工作经历\n- 负责项目';
+  for (const [template, color] of [['ats', '111827'], ['blue', '1D4ED8'], ['teal', '0F766E']]) {
+    const styles = readZipEntries(buildDocx({ text, template }))
+      .get('word/styles.xml').toString('utf8');
+    assert.ok(styles.includes(`<w:color w:val=\"${color}\"/>`), `${template} heading color`);
+  }
+  const atsDoc = readZipEntries(buildDocx({ text, template: 'ats' }))
+    .get('word/document.xml').toString('utf8');
+  assert.ok(atsDoc.includes('w:left=\"1134\"'), 'ATS 模板保持标准单栏页边距');
+});
+
 test('不传模板时行为与旧版一致（默认 plain）', () => {
   const text = '张三\n## 经历\n- 一条';
   const a = buildDocx({ text });

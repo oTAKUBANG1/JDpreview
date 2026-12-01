@@ -1,5 +1,64 @@
 # Changelog
 
+## [1.7.0] - 2026-12-01 · PPTX 真机修复 + 模板扩充 + 样稿
+
+这一版先修了一个**必须修的问题**，再做模板。
+
+### Fixed：PPTX 在 PowerPoint 里打不开
+
+从 v1.3 起，`python-pptx` 复读一直通过，但**PowerPoint 打开会报「文件损坏」（0x80070570）**。
+这次用 Office COM 自动化真机验证才暴露出来 —— 之前的「结构验证通过」是假阳性，因为 python-pptx 校验太宽松。
+
+排查过程（每一步都有实证，脚本在 `tmp/lab/`，未入库）：
+
+| 假设 | 怎么排除的 | 结论 |
+|---|---|---|
+| zip 写坏了 | 用我们的 `zipSync` 重打包 python-pptx 的文件 | 能开 → zip 无罪 |
+| theme 有问题 | 把我们的 theme 换进参考文件 | 能开 → theme 无罪 |
+| slide 内容有问题 | 我们的空 slide 放进参考骨架 | 能开 → slide 无罪 |
+| presentation / 叶子 part | 逐个换进参考骨架 | 全 OK |
+| `p:bg` / `txStyles` / 字体引用 | 逐个删改 | 都不解决 |
+
+**根因定位到「我们手写的 master/layout/contentTypes 这一层」**：同一份 slide 放进 python-pptx 生成的标准骨架里能正常打开。
+所以这一层不再手搓。
+
+### Changed
+- **PPTX 骨架改为构建期资产**：`assets/pptx-base.pptx`（27KB）由 `scripts/build-pptx-base.mjs` 调 python-pptx 生成，只提供 master + 11 个 layout + theme 骨架 + contentTypes。
+  `src/export/pptx.js` 运行时读这个骨架，注入 slide、配色、字体、画幅。**外观参数仍全部由我们决定**，只有结构层交给标准实现。
+  来源与授权：python-pptx（MIT），生成的是 ECMA-376 标准结构，不含任何第三方设计素材或模板外观。
+- 新增 `src/export/unzip.js`：按中央目录读 zip（骨架文件由第三方库生成，按本地头顺序读不可靠）。
+
+### Fixed（同一个 bug 里连带发现的）
+- **中文实际显示宋体**：Office 默认主题的 `<a:ea typeface=""/>` 是空串，中文真正走 `<a:font script="Hans" typeface="宋体"/>`。只改 `a:ea` 没用，两处都得改。
+- **内容页标题被居中**：骨架的 Title and Content 版式把标题设成居中，slide 继承后正文页标题也歪了。改成显式左对齐。
+- **`a:latin` 用了 `+mn-ea`**：那是东亚字体引用，放拉丁位是无效值。改成 `+mn-lt`。
+
+### Added
+- **模板扩充到 5 套 PPTX**（plain / accent / cobalt / forest / editorial）+ **6 套 DOCX**（plain / compact / roomy / ats / blue / teal）。结构页有轻底色，主题色写进 theme 的 accent1。
+- **样稿与预览**：`docs/templates/`
+  - `samples/`：同一份内容跑出的 5 个 .pptx + 6 个 .docx（入库，229KB）
+  - `preview/`：PowerPoint / Word 真机导出的 PNG（每套封面 + 内容页）与整份 PDF
+  - `index.html`：一页看完所有模板 + 差异说明 + 「哪些验证过、哪些没有」
+- `scripts/build-template-samples.mjs`：一键重出样稿。
+
+### Tests
+- 171 用例全绿（v1.6 的 169 + 2 条针对骨架结构的断言修正）。
+  `test/pptx.test.js` 里 contentTypes 的检查改成同时接受 Override 和 Default 声明 —— 骨架里的 `printerSettings.bin` 走的是 Default，原来只认 Override 会误报。
+
+### 真机验证（C 类，这次真的做了）
+| 项 | 结果 |
+|---|---|
+| 5 套 PPTX 用 PowerPoint 打开 | ✅ 全部成功，11 页，960×540 pt |
+| 6 套 DOCX 用 Word 打开 | ✅ 全部成功，34 段，2 页 |
+| 文字/形状可编辑 | ✅ 占位符、文本框、矩形都是原生对象 |
+| WPS 打开 | ❌ 未测（本机只有 Office） |
+| 超长内容（3 页以上）溢出 | ❌ 未测 |
+
+### Known limitations
+- PPTX 模板目前**只有配色和结构页底色不同，版式是同一套**（标题 + 要点）。要做出真正不同的版式（图文混排、多列、色块布局），得逐个写 `slideXml` 分支，属于下一阶段。
+- 表格仍不支持（两类格式都没有）。
+- 骨架是二进制资产，换 Office/主题时要重跑 `scripts/build-pptx-base.mjs` 并重新做真机验证。
+
 ## [1.6.0] - 2026-12-01 · 同义匹配（T9）
 
 拿真实简历（网络工程师，1586 字）跑出来两个方向相反的问题，一起修：

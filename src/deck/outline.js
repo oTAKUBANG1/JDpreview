@@ -248,7 +248,7 @@ function safeLine(value, hardLimit) {
 export function normalizeDeck(raw = {}) {
   const title = safeLine(raw.title ?? '', HARD_TITLE_CHARS) || '未命名演示';
   const subtitle = safeLine(raw.subtitle ?? '', HARD_TITLE_CHARS);
-  const template = ['plain', 'accent'].includes(raw.template) ? raw.template : 'plain';
+  const template = ['plain', 'accent', 'cobalt', 'forest', 'editorial'].includes(raw.template) ? raw.template : 'plain';
   const aspect = raw.aspect === '4:3' ? '4:3' : '16:9';
   const pageTemplate = raw.pageTemplate === 'simple' ? 'simple' : 'full';
 
