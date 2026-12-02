@@ -1,4 +1,4 @@
-# 求职材料工作台（v1.8）
+# 求职材料工作台（v1.9）
 
 > 两条独立工作流共享一个本地工作台：**简历 × JD 对齐** 和 **PPT 制作**，外加一个 **PDF 材料**入口。
 > 简历侧已闭环（分析 → 逐条采纳 → 版本 → 差异对比 → DOCX / PDF）；PPT 侧首期完成（材料 → 大纲 → 页面 → 质检 → PPTX）。
@@ -31,7 +31,7 @@ node src/server.js
 也可以直接看演示：`http://127.0.0.1:3080/resume.html?demo=1`（自动填示例并跑一遍）。
 
 ```bash
-node test/all.js   # 184 个用例（含 15 份真实简历 + 4 段真实 JD 回归）
+node test/all.js   # 190 个用例（含 15 份真实简历 + 4 段真实 JD 回归）
 python scripts/verify-pptx.py 导出的文件.pptx   # 第三方库独立复读（人工验收用）
 ```
 
@@ -75,7 +75,7 @@ PPT 的数据存在 `decks` 表，和 `resume_versions` 完全分开：PPT 不�
 | 方式 | 用法 | 说明 |
 |---|---|---|
 | DOCX | 「导出 DOCX」按钮 / `POST /api/export/docx` | 6 套排版模板（朴素 / 紧凑 / 舒展 / ATS 友好 / 商务蓝 / 沉静青绿） |
-| PPTX | 「生成并下载 PPTX」/ `POST /api/decks/pptx` | 5 套主题 × 5 种版式（封面/目录/大标题/标题+要点/两栏对照）；骨架来自 `assets/pptx-base.pptx`；**下载的同时存一份草稿** |
+| PPTX | 「生成并下载 PPTX」/ `POST /api/decks/pptx` | 5 套主题 × 9 种版式（含大数字/时间线/左文右图/引用），可自动推断也可手选；骨架来自 `assets/pptx-base.pptx`；**下载的同时存一份草稿** |
 | PDF | 「打印 / PDF」→ 浏览器打印对话框 → 另存为 PDF | 简历 A4 纵向、PPT A4 横向讲义；不做服务端套版，所见即所印 |
 
 ## 用户档案与匹配矩阵

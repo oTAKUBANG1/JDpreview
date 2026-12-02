@@ -60,6 +60,25 @@ const layoutDeck = normalizeDeck({
     ] },
     { type: 'section', layout: 'title-only', title: '下季度计划' },
     { type: 'toc', title: '目录', bullets: ['1. 背景', '2. 计划'] },
+    // v1.8 第 2 轮新增的四种版式
+    { type: 'content', layout: 'big-number', layoutMode: 'manual', title: '三个关键数字',
+      bullets: [], metrics: [
+        { value: '120 元', label: '新客获取成本' },
+        { value: '62%', label: '落地页跳出率' },
+        { value: '4.1%', label: '注册转化率' },
+      ] },
+    { type: 'content', layout: 'timeline', layoutMode: 'manual', title: '交付节奏',
+      bullets: [], steps: [
+        { when: '2024-12', what: '设备进场' },
+        { when: '2025-03', what: '完成调测' },
+        { when: '2025-06', what: '入网交付' },
+        { when: '2025-09', what: '移交维护' },
+      ] },
+    { type: 'content', layout: 'image-right', layoutMode: 'manual', title: '网络架构示意',
+      bullets: ['核心网承担语音与数据面', '承载网打通设备间连接', '接入层负责用户侧收口'],
+      imageAlt: '这里放架构图' },
+    { type: 'content', layout: 'quote', layoutMode: 'manual', title: '一句结论',
+      bullets: [], quote: { text: '把故障挡在客户发现之前', source: '项目复盘会' } },
   ],
 });
 writeFileSync(resolve(OUT, 'pptx-layouts.pptx'), buildPptx(layoutDeck));

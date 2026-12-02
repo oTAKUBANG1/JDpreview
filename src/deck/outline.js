@@ -1,6 +1,6 @@
 // PPT 大纲：把「用户给的材料」切成 节 → 页 → 要点。
 //
-import { renderPage } from './layouts/index.js';
+import { renderPage, LAYOUT_IDS } from './layouts/index.js';
 import { palette, SLIDE_SIZE as DESIGN_SLIDE_SIZE } from './design/tokens.js';
 import { findOverflow } from './design/measure.js';
 
@@ -282,12 +282,37 @@ export function normalizeDeck(raw = {}) {
       .slice(0, maxBullets);
     const sectionTitle = safeLine(page?.section_title ?? '', HARD_TITLE_CHARS);
     if (sectionTitle && !sectionOrder.includes(sectionTitle)) sectionOrder.push(sectionTitle);
+    // 版式字段：layout 必须在注册表里，否则清空交给自动推断；layoutMode 只认 auto/manual
+    const layout = LAYOUT_IDS.includes(page?.layout) ? page.layout : '';
+    const layoutMode = page?.layoutMode === 'manual' ? 'manual' : 'auto';
+    // 注意：这里**不能**用 safeLine —— 它内部会 cleanLine，把行首的「4.」当编号剥掉，
+    // 「4.1%」会变成「1%」（v1.8 第 2 轮真机上就是这个 bug）。数值只做去空白和截断。
+    const plain = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+    const metrics = (Array.isArray(page?.metrics) ? page.metrics : [])
+      .map((m) => ({ value: plain(m?.value, 24), label: plain(m?.label, 40) }))
+      .filter((m) => m.value || m.label)
+      .slice(0, 3);
+    const steps = (Array.isArray(page?.steps) ? page.steps : [])
+      .map((x) => ({ when: plain(x?.when, 24), what: plain(x?.what, 60) }))
+      .filter((x) => x.when || x.what)
+      .slice(0, 5);
+    const quoteRaw = page?.quote && typeof page.quote === 'object' ? page.quote : null;
+    const quote = quoteRaw
+      ? { text: safeLine(quoteRaw.text ?? '', 120), source: safeLine(quoteRaw.source ?? '', 40) }
+      : null;
+
     pages.push({
       id: '',
       type,
       title: safeLine(page?.title ?? '', HARD_TITLE_CHARS),
       bullets,
       section_title: sectionTitle,
+      layout,
+      layoutMode,
+      metrics,
+      steps,
+      quote,
+      imageAlt: safeLine(page?.imageAlt ?? '', 60),
       source_lines: Array.isArray(page?.source_lines) ? page.source_lines.slice(0, 20) : [],
     });
   }

@@ -94,6 +94,19 @@ function renderAll() {
   scheduleCheck();
 }
 
+// 版式清单：与 src/deck/layouts/index.js 的 LAYOUT_IDS 保持一致。
+// 前端写一份是为了首屏不用等接口；改后端记得同步这里。
+const LAYOUT_CHOICES = [
+  ['auto', '自动选'],
+  ['bullet-list', '标题 + 要点'],
+  ['two-col', '两栏对照'],
+  ['big-number', '大数字'],
+  ['timeline', '时间线'],
+  ['image-right', '左文右图'],
+  ['quote', '引用'],
+  ['title-only', '大标题'],
+];
+
 const PAGE_TYPE_LABEL = {
   cover: '封面',
   toc: '目录',
@@ -132,6 +145,10 @@ function renderOutline() {
         <div class="deck-page-head">
           <span class="deck-page-no">${idx}</span>
           <span class="chip page-type">${esc(PAGE_TYPE_LABEL[page.type] ?? '内容')}</span>
+          ${NO_BULLET_TYPES.has(page.type) ? '' : `<select class="deck-layout-select" data-layout-for="${esc(page.id)}" title="这一页用什么版式">${LAYOUT_CHOICES.map(
+            ([v, label]) =>
+              `<option value="${v}"${(page.layoutMode === 'manual' ? page.layout : 'auto') === v ? ' selected' : ''}>${label}</option>`,
+          ).join('')}</select>`}
           <input class="deck-input page-title" data-field="page-title" data-page="${esc(page.id)}"
                  value="${esc(page.title)}" placeholder="${page.type === 'end' ? '结尾页文字（可留空）' : '这一页的标题'}" aria-label="页标题" />
           <span class="deck-actions">
@@ -542,6 +559,22 @@ $('#deckClear').addEventListener('click', () => {
   clearHandoff();
   setStatus('');
   clearError();
+});
+
+// 版式下拉：手动选一个具体版式，或切回自动
+$('#deckOutline').addEventListener('change', (e) => {
+  const sel = e.target.closest('[data-layout-for]');
+  if (!sel || !deck) return;
+  const page = deck.pages.find((p) => p.id === sel.dataset.layoutFor);
+  if (!page) return;
+  if (sel.value === 'auto') {
+    page.layoutMode = 'auto';
+    page.layout = '';
+  } else {
+    page.layoutMode = 'manual';
+    page.layout = sel.value;
+  }
+  renderAll();
 });
 
 // 输入：只改数据 + 刷新预览，不重绘表单（否则正在输的框会丢焦点）

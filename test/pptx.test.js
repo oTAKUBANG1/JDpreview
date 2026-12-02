@@ -16,6 +16,9 @@ const DECK = outlineFromMaterial({
 补齐客服话术库`,
 }).deck;
 
+// 测试断言基于固定版式；自动推断在 layout.test.js 里单独覆盖
+for (const p of DECK.pages) if (p.type === 'content') { p.layoutMode = 'manual'; p.layout = 'bullet-list'; }
+
 test('PPTX 是合法 zip，且四件套齐全（presentation / master / layout / theme）', () => {
   const buf = buildPptx(DECK);
   const entries = readZipEntries(buf);
@@ -96,7 +99,7 @@ test('标题和要点真的写进了 slide，特殊字符被转义', () => {
     sections: [
       {
         title: 's',
-        pages: [{ title: 'R&D <规划>', bullets: ['成本 < 100 & 可控', '1 > 0'] }],
+        pages: [{ title: 'R&D <规划>', bullets: ['成本 < 100 & 可控', '1 > 0'], layout: 'bullet-list', layoutMode: 'manual' }],
       },
     ],
   });

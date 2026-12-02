@@ -2,7 +2,7 @@
 // 两条主线：版式能正确渲染；装不下的内容会被报出来，且不误报。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPage, resolveLayout, LAYOUTS, LAYOUT_IDS, SELECTABLE_LAYOUTS } from '../src/deck/layouts/index.js';
+import { renderPage, resolveLayout, inferLayout, LAYOUTS, LAYOUT_IDS, SELECTABLE_LAYOUTS } from '../src/deck/layouts/index.js';
 import { palette, SLIDE_SIZE, TYPE_SCALE, column, PALETTES } from '../src/deck/design/tokens.js';
 import { estimateLines, measureTextBox, findOverflow } from '../src/deck/design/measure.js';
 import { normalizeDeck, qualityCheck } from '../src/deck/outline.js';
@@ -15,12 +15,16 @@ const ctx = (template = 'plain', subtitle = '') => ({
   subtitle,
 });
 
+// 测版式渲染时一律显式指定 layout，避免被自动推断改掉；
+// 推断本身在「版式自动推断」那组用例里单独测。
 const page = (over = {}) => ({
   id: 'P1',
   type: 'content',
   title: '上季度增长复盘',
   bullets: ['新客成本 120 元', '跳出率 62%', '转化率 3.2% → 4.1%'],
   section_title: '背景',
+  layoutMode: 'manual',
+  layout: 'bullet-list',
   ...over,
 });
 
@@ -41,7 +45,8 @@ test('页面类型映射到默认版式：封面/目录/章节/结尾/内容', (
 });
 
 test('未知版式退回 bullet-list，不抛错', () => {
-  assert.equal(resolveLayout({ type: 'content', layout: 'nonexistent' }), 'bullet-list');
+  // 手动模式下给了不存在的版式：退回最安全的那个
+  assert.equal(resolveLayout({ type: 'content', layout: 'nonexistent', layoutMode: 'manual' }), 'bullet-list');
   const out = renderPage(page({ layout: 'nope' }), ctx());
   assert.equal(out.layout, 'bullet-list');
 });
@@ -174,4 +179,62 @@ test('可手动选的版式不包含封面/目录（那两个由页面类型决�
   assert.equal(SELECTABLE_LAYOUTS.includes('cover'), false);
   assert.equal(SELECTABLE_LAYOUTS.includes('toc'), false);
   for (const id of SELECTABLE_LAYOUTS) assert.ok(LAYOUTS[id], `${id} 未注册`);
+});
+
+test('指标数值里的「4.1%」不会被当成行首编号剥掉', () => {
+  // cleanLine 会把行首的「4.」当编号去掉，所以 metrics 不能走它 —— 这条是 v1.8 真机发现的 bug
+  const deck = normalizeDeck({
+    title: 'x',
+    pages: [{ type: 'content', title: 'T', metrics: [{ value: '4.1%', label: '转化率' }], layout: 'big-number', layoutMode: 'manual' }],
+  });
+  assert.equal(deck.pages[0].metrics[0].value, '4.1%');
+  assert.equal(deck.pages[0].metrics[0].label, '转化率');
+});
+
+test('版式自动推断：数字页 → big-number，日期页 → timeline，普通页 → bullet-list', () => {
+  assert.equal(inferLayout({ type: 'content', bullets: ['成本 120 元', '跳出率 62%'] }), 'big-number');
+  assert.equal(
+    inferLayout({ type: 'content', bullets: ['2024-12 设备进场', '2025-03 完成调测', '2025-06 入网交付'] }),
+    'timeline',
+  );
+  assert.equal(inferLayout({ type: 'content', bullets: ['一句话', '两句话', '三句话', '四句话'] }), 'bullet-list');
+  // 单条含数字不够，不能硬拆成大数字
+  assert.equal(inferLayout({ type: 'content', bullets: ['成本 120 元'] }), 'bullet-list');
+});
+
+test('手动指定版式优先于推断，哪怕内容不适合', () => {
+  const p = { type: 'content', bullets: ['成本 120 元', '跳出率 62%'], layout: 'bullet-list', layoutMode: 'manual' };
+  assert.equal(resolveLayout(p), 'bullet-list', '用户选了要点版式就必须听');
+});
+
+test('四种新版式在缺数据时退回要点列表，不画空卡片', () => {
+  for (const layout of ['big-number', 'timeline']) {
+    const out = renderPage({ type: 'content', title: 'T', bullets: ['a', 'b'], layout, layoutMode: 'manual' }, ctx());
+    assert.equal(out.layout, 'bullet-list', `${layout} 没数据时应退回 bullet-list`);
+  }
+});
+
+test('大数字版式：每个指标一张卡，文字框容得下 54pt 数字', () => {
+  const out = renderPage(
+    { type: 'content', title: 'T', layout: 'big-number', layoutMode: 'manual', bullets: [],
+      metrics: [{ value: '120 元', label: '成本' }, { value: '62%', label: '跳出率' }] },
+    ctx(),
+  );
+  const values = out.shapes.filter((s) => s.name.startsWith('Metric Value'));
+  assert.equal(values.length, 2);
+  for (const v of values) {
+    // 54pt × 1.5 行高 = 81pt，框必须不小于这个，否则会被自己的溢出检查抓出来
+    assert.ok(v.box.cy >= 54 * 1.5 * 12700 * 0.95, '数字框高度不够');
+  }
+  assert.deepEqual(findOverflow(out.shapes), [], '大数字版式不该自己溢出');
+});
+
+test('引用与左文右图版式的基本结构', () => {
+  const q = renderPage({ type: 'content', layout: 'quote', layoutMode: 'manual', quote: { text: '一句结论', source: '复盘会' } }, ctx());
+  assert.ok(q.shapes.some((s) => s.name === 'Quote Text'));
+  assert.ok(q.shapes.some((s) => s.name === 'Quote Source'));
+
+  const img = renderPage({ type: 'content', title: 'T', bullets: ['a'], layout: 'image-right', layoutMode: 'manual' }, ctx());
+  assert.ok(img.shapes.some((s) => s.name === 'Image Placeholder'), '要有图位占位框');
+  assert.ok(img.shapes.some((s) => s.name === 'Body'));
 });
