@@ -128,7 +128,7 @@ export const DOCX_TEMPLATES = {
     headingColor: '0F766E', nameColor: '0F766E',
     headingStyle: 'line',
     layout: 'sidebar',
-    sidebarFill: 'EEF2F7',
+    sidebarFill: 'E6EFEC',
   },
   teal: {
     label: '沉静青绿', font: { ascii: 'Calibri', eastAsia: '等线' },
@@ -214,8 +214,11 @@ export function sidebarBody(text, tpl) {
   const leftW = Math.round(usable * 0.32);
   const rightW = usable - leftW;
 
+  // 左栏标题去掉下划线：单元格里的段落边框画不到栏宽（比底纹短一截），压在底色上更明显。
+  // 底纹本身已经把区块分开了，不需要再画线。
+  const noBorder = '<w:pBdr><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/></w:pBdr>';
   const leftXml = left
-    .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl, { sidebar: true })}`)
+    .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/>${noBorder}</w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl, { sidebar: true })}`)
     .join('');
   const rightXml = right
     .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl)}`)
@@ -250,7 +253,7 @@ export function sidebarBody(text, tpl) {
       <w:tblGrid><w:gridCol w:w="${leftW}"/><w:gridCol w:w="${rightW}"/></w:tblGrid>
       <w:tr>
         <w:tc><w:tcPr><w:tcW w:w="${leftW}" w:type="dxa"/>
-          <w:shd w:val="clear" w:color="auto" w:fill="${tpl.sidebarFill ?? 'EEF2F7'}"/>
+          <w:shd w:val="clear" w:color="auto" w:fill="${tpl.sidebarFill ?? 'E6EFEC'}"/>
           <w:tcMar><w:left w:w="160" w:type="dxa"/><w:right w:w="160" w:type="dxa"/><w:top w:w="120" w:type="dxa"/></w:tcMar>
         </w:tcPr>${leftXml}</w:tc>
         <w:tc><w:tcPr><w:tcW w:w="${rightW}" w:type="dxa"/></w:tcPr>${rightXml}</w:tc>
