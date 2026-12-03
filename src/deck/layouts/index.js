@@ -9,6 +9,7 @@ import twoCol from './two-col.js';
 import bigNumber, { metricsFromBullets } from './big-number.js';
 import timeline, { stepsFromBullets } from './timeline.js';
 import imageRight from './image-right.js';
+import table from './table.js';
 import quote from './quote.js';
 
 export const LAYOUTS = {
@@ -20,6 +21,7 @@ export const LAYOUTS = {
   'big-number': bigNumber,
   timeline,
   'image-right': imageRight,
+  table,
   quote,
 };
 
@@ -34,6 +36,7 @@ export const SELECTABLE_LAYOUTS = [
   'timeline',
   'image-right',
   'quote',
+  'table',
 ];
 
 export const LAYOUT_LABELS = {
@@ -45,6 +48,7 @@ export const LAYOUT_LABELS = {
   'big-number': '大数字',
   timeline: '时间线',
   'image-right': '左文右图',
+  table: '表格',
   quote: '引用',
 };
 
@@ -76,6 +80,7 @@ export function inferLayout(page) {
   const steps = Array.isArray(page.steps) && page.steps.length ? page.steps : stepsFromBullets(bullets);
 
   // 判定顺序有讲究：日期本身也是数字，先判时间线，否则「2024-12 设备进场」会被拆成大数字卡片
+  if (page.table?.rows?.length) return 'table';
   if (page.quote?.text) return 'quote';
   if (steps.length >= 2) return 'timeline';
   if (metrics.length >= 2) return 'big-number';

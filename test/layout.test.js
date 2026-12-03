@@ -272,3 +272,68 @@ test('显式 auto 仍然优先：不会被 layout 绑死', () => {
   assert.equal(deck.pages[0].layoutMode, 'auto');
   assert.equal(resolveLayout(deck.pages[0]), 'big-number', 'auto 模式下按内容推断');
 });
+
+// —— v1.13.0 表格版式 ——
+test('表格版式：表头 + 数据行，形状是 table 类型', () => {
+  const out = renderPage(
+    {
+      type: 'content',
+      layout: 'table',
+      layoutMode: 'manual',
+      title: '项目清单',
+      bullets: [],
+      table: { headers: ['项目', '时间'], rows: [['A', '2022'], ['B', '2021']] },
+    },
+    ctx('cobalt'),
+  );
+  assert.equal(out.layout, 'table');
+  const t = out.shapes.find((s) => s.kind === 'table');
+  assert.ok(t, '要有一个 table shape');
+  assert.deepEqual(t.headers, ['项目', '时间']);
+  assert.equal(t.rows.length, 2);
+  assert.equal(t.widths.length, 2, '列宽数量要和列数一致');
+  // 列宽合计应等于内容区宽度
+  assert.ok(Math.abs(t.widths.reduce((a, b) => a + b, 0) - t.box.cx) <= 2);
+});
+
+test('表格版式：没有数据时退回要点列表，不画空表', () => {
+  const out = renderPage(
+    { type: 'content', layout: 'table', layoutMode: 'manual', title: 'T', bullets: ['a', 'b'], table: { headers: [], rows: [] } },
+    ctx(),
+  );
+  assert.equal(out.layout, 'bullet-list');
+});
+
+test('表格版式：列数为 0 时也退回', () => {
+  const out = renderPage(
+    { type: 'content', layout: 'table', layoutMode: 'manual', title: 'T', bullets: ['a'], table: { headers: [], rows: [[], []] } },
+    ctx(),
+  );
+  assert.equal(out.layout, 'bullet-list');
+});
+
+test('自动推断：有 table 数据就选表格版式', () => {
+  assert.equal(
+    inferLayout({ type: 'content', bullets: [], table: { headers: ['a'], rows: [['1']] } }),
+    'table',
+  );
+});
+
+test('normalizeDeck：表格数据进白名单并清洗长度', () => {
+  const long = '很长的单元格'.repeat(20);
+  const deck = normalizeDeck({
+    title: 'x',
+    pages: [
+      {
+        type: 'content',
+        title: 'T',
+        layout: 'table',
+        table: { headers: ['项目', '说明'], rows: [[long, 'ok']] },
+      },
+    ],
+  });
+  const t = deck.pages[0].table;
+  assert.ok(t, 'table 要保留');
+  assert.equal(t.rows.length, 1);
+  assert.ok(t.rows[0][0].length <= 60, '单元格要截断到 60 字');
+});

@@ -111,8 +111,65 @@ function paraXml(p, colors) {
   return `<a:p>${pPr}<a:r><a:rPr ${attrs}><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:rPr><a:t>${esc(p.text)}</a:t></a:r><a:endParaRPr lang="zh-CN" dirty="0"/></a:p>`;
 }
 
+/**
+ * 表格：p:graphicFrame + a:tbl。
+ * 注意它不是 <p:sp>，所以统计形状和做兼容性检查时要单独算。
+ * 单元格的填充和边框全部手写（不靠 tableStyleId），不同 Office 版本看起来才一致。
+ */
+function tableXml(shape, id, colors) {
+  const { box, headers = [], rows = [], widths = [], rowH = 300000 } = shape;
+  const frame = `<a:off x="${Math.round(box.x)}" y="${Math.round(box.y)}"/><a:ext cx="${Math.round(box.cx)}" cy="${Math.round(box.cy)}"/>`;
+  const grid = widths.map((w) => `<a:gridCol w="${Math.round(w)}"/>`).join('');
+  const border = (side) => `<a:ln${side} w="6350"><a:solidFill><a:srgbClr val="${colors.border}"/></a:solidFill></a:ln${side}>`;
+
+  const cell = (value, { header = false, band = false } = {}) => {
+    const color = header ? colors.onAccent : colors.text;
+    const fill = header ? colors.accent : band ? colors.surface : colors.bg;
+    const sz = header ? 1400 : 1300;
+    return `<a:tc>
+      <a:txBody>
+        <a:bodyPr/><a:lstStyle/>
+        <a:p><a:r><a:rPr lang="zh-CN" sz="${sz}"${header ? ' b="1"' : ''} dirty="0"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:rPr><a:t>${esc(value)}</a:t></a:r><a:endParaRPr lang="zh-CN" dirty="0"/></a:p>
+      </a:txBody>
+      <a:tcPr marL="91440" marR="91440" marT="45720" marB="45720" anchor="ctr">
+        ${border('L')}${border('R')}${border('T')}${border('B')}
+        <a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>
+      </a:tcPr>
+    </a:tc>`;
+  };
+
+  const rowsXml = [];
+  if (headers.length) {
+    rowsXml.push(`<a:tr h="${rowH}">${widths.map((_, i) => cell(headers[i] ?? '', { header: true })).join('')}</a:tr>`);
+  }
+  rows.forEach((row, ri) => {
+    rowsXml.push(
+      `<a:tr h="${rowH}">${widths.map((_, ci) => cell(row[ci] ?? '', { band: ri % 2 === 1 })).join('')}</a:tr>`,
+    );
+  });
+
+  return `<p:graphicFrame>
+    <p:nvGraphicFramePr>
+      <p:cNvPr id="${id}" name="${esc(shape.name || 'Table')}"/>
+      <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>
+      <p:nvPr/>
+    </p:nvGraphicFramePr>
+    <p:xfrm>${frame}</p:xfrm>
+    <a:graphic>
+      <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
+        <a:tbl>
+          <a:tblPr firstRow="${headers.length ? 1 : 0}" bandRow="1"/>
+          <a:tblGrid>${grid}</a:tblGrid>
+          ${rowsXml.join('')}
+        </a:tbl>
+      </a:graphicData>
+    </a:graphic>
+  </p:graphicFrame>`;
+}
+
 /** 一个 shape 的 XML。id 从 2 开始（1 是 spTree 自己） */
 function shapeXml(shape, id, colors) {
+  if (shape.kind === 'table') return tableXml(shape, id, colors);
   const { box } = shape;
   const frame = `<a:xfrm><a:off x="${Math.round(box.x)}" y="${Math.round(box.y)}"/><a:ext cx="${Math.round(box.cx)}" cy="${Math.round(box.cy)}"/></a:xfrm>`;
 

@@ -103,6 +103,7 @@ const LAYOUT_CHOICES = [
   ['big-number', '大数字'],
   ['timeline', '时间线'],
   ['image-right', '左文右图'],
+  ['table', '表格'],
   ['quote', '引用'],
   ['title-only', '大标题'],
 ];

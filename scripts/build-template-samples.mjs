@@ -105,6 +105,15 @@ const layoutDeck = normalizeDeck({
       imageAlt: '这里放架构图' },
     { type: 'content', layout: 'quote', layoutMode: 'manual', title: '一句结论',
       bullets: [], quote: { text: '把故障挡在客户发现之前', source: '项目复盘会' } },
+    { type: 'content', layout: 'table', layoutMode: 'manual', title: '项目与角色',
+      bullets: [], table: {
+        headers: ['项目', '时间', '角色', '结果'],
+        rows: [
+          ['订单中心重构', '2022-03 ~ 2022-09', '核心开发', 'P99 从 1.2s 降到 200ms'],
+          ['计费引擎改造', '2021-09 ~ 2022-02', '后端', '支持 6 类计费模型'],
+          ['网关平滑迁移', '2021-03 ~ 2021-08', '参与', '迁移零故障'],
+        ],
+      } },
   ],
 });
 writeFileSync(resolve(OUT, 'pptx-layouts.pptx'), buildPptx(layoutDeck));

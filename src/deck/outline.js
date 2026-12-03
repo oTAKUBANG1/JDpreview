@@ -311,6 +311,21 @@ export function normalizeDeck(raw = {}) {
       }))
       .filter((c) => c.title || c.bullets.length)
       .slice(0, 4);
+    // 表格数据：headers 一行 + rows 多行，每格限长，最多 12 行 6 列
+    const tableRaw = page?.table && typeof page.table === 'object' ? page.table : null;
+    const table = tableRaw
+      ? {
+          headers: (Array.isArray(tableRaw.headers) ? tableRaw.headers : [])
+            .map((h) => plain(h, 20))
+            .filter(Boolean)
+            .slice(0, 6),
+          rows: (Array.isArray(tableRaw.rows) ? tableRaw.rows : [])
+            .map((r) => (Array.isArray(r) ? r : []).map((c) => plain(c, 60)).slice(0, 6))
+            .filter((r) => r.some(Boolean))
+            .slice(0, 12),
+          widths: (Array.isArray(tableRaw.widths) ? tableRaw.widths : []).map((w) => Number(w) || 1).slice(0, 6),
+        }
+      : null;
     const quoteRaw = page?.quote && typeof page.quote === 'object' ? page.quote : null;
     const quote = quoteRaw
       ? { text: safeLine(quoteRaw.text ?? '', 120), source: safeLine(quoteRaw.source ?? '', 40) }
@@ -327,6 +342,7 @@ export function normalizeDeck(raw = {}) {
       metrics,
       steps,
       columns,
+      table,
       quote,
       imageAlt: safeLine(page?.imageAlt ?? '', 60),
       source_lines: Array.isArray(page?.source_lines) ? page.source_lines.slice(0, 20) : [],

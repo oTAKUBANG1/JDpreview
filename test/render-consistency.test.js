@@ -71,8 +71,9 @@ test('导出的 slide 形状数 = 版式结构 + 装饰条 + 页码', () => {
   pages.forEach((page, i) => {
     const xml = entries.get(`ppt/slides/slide${i + 1}.xml`).toString('utf8');
     const rendered = renderPage(page, ctx);
-    // <p:sp> 出现次数 = slide 里所有形状（含装饰条、页码）
-    const spCount = (xml.match(/<p:sp>/g) ?? []).length;
+    // <p:sp> 数 + <p:graphicFrame> 数 = slide 里所有形状（含装饰条、页码）。
+    // 表格不是 p:sp，是 p:graphicFrame，漏掉它会让带表格的页面对不上。
+    const spCount = (xml.match(/<p:sp>/g) ?? []).length + (xml.match(/<p:graphicFrame>/g) ?? []).length;
     const hasBar = true; // cobalt 有顶部色条
     const hasPageNo = !['cover', 'section', 'end'].includes(page.type) && pages.length > 1;
     const expected = rendered.shapes.length + (hasBar ? 1 : 0) + (hasPageNo ? 1 : 0);
