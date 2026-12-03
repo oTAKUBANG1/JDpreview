@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { inflateRawSync } from 'node:zlib';
-import { buildDocx } from '../src/export/docx.js';
+import { buildDocx, estimateDocxPages } from '../src/export/docx.js';
 import { openStore } from '../src/store.js';
 import { createApp } from '../src/server.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
@@ -330,4 +330,70 @@ test('未知模板名退回默认，不报错也不产出坏文件', () => {
   const buf = buildDocx({ text: '张三', template: 'evil<script>' });
   assert.ok(readZipEntries(buf).has('word/document.xml'));
   assert.ok(!readZipEntries(buf).get('word/document.xml').toString('utf8').includes('evil'));
+});
+
+// —— v1.10.0 DOCX 排版升级 ——
+test('列表是真列表：有 numPr 和 numbering 部件，不再手写「• 」', () => {
+  const buf = buildDocx({ text: '张三\n## 经历\n- 一件\n- 两件' });
+  const files = readZipEntries(buf);
+  const doc = files.get('word/document.xml').toString('utf8');
+  assert.ok(files.has('word/numbering.xml'), '要有 numbering.xml');
+  assert.match(doc, /<w:numPr>/, '段落里要有 numPr');
+  assert.match(doc, /<w:numId w:val="1"\/>/);
+  assert.equal(doc.includes('>• '), false, '不能再手写项目符号前缀');
+});
+
+test('区块标题三变体：line 有下边框，block 有底纹，plain 都没有', () => {
+  const read = (tpl) => {
+    const files = readZipEntries(buildDocx({ text: '张三\n## 经历\n- 一件', template: tpl }));
+    return files.get('word/styles.xml').toString('utf8');
+  };
+  assert.match(read('plain'), /w:pBdr/, 'plain 用下边框');
+  assert.match(read('blue'), /w:shd/, 'blue 用底纹');
+  const ats = read('ats');
+  assert.equal(ats.includes('w:pBdr'), false);
+  assert.equal(ats.includes('w:shd'), false);
+});
+
+test('页脚页码：只有开启的模板才有 footer 部件和 footerReference', () => {
+  const withFooter = readZipEntries(buildDocx({ text: '张三', template: 'roomy' }));
+  assert.ok(withFooter.has('word/footer1.xml'));
+  const doc = withFooter.get('word/document.xml').toString('utf8');
+  assert.match(doc, /footerReference/);
+  const ftr = withFooter.get('word/footer1.xml').toString('utf8');
+  assert.match(ftr, /PAGE/);
+  assert.match(ftr, /NUMPAGES/);
+
+  const without = readZipEntries(buildDocx({ text: '张三', template: 'plain' }));
+  assert.equal(without.has('word/footer1.xml'), false);
+  assert.equal(without.get('word/document.xml').toString('utf8').includes('footerReference'), false);
+});
+
+test('页数估算：短内容 1 页，长内容会超', () => {
+  assert.equal(estimateDocxPages('张三\n## 经历\n- 一条', 'plain').pages, 1);
+  const long = Array.from({ length: 200 }, (_, i) => `- 第 ${i + 1} 条工作内容，含一段用于估算的说明文字`).join('\n');
+  const r = estimateDocxPages(long, 'plain');
+  assert.ok(r.pages >= 3, `200 条应估出 3 页以上，实际 ${r.pages}`);
+  assert.ok(r.over > 0, '应超过 2 页上限');
+});
+
+test('接口：/api/check-docx 返回估算结果，空内容 422', async () => {
+  await withServer(async (base) => {
+    const ok = await fetch(`${base}/api/check-docx`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '张三\n## 经历\n- 一条', template: 'plain' }),
+    });
+    assert.equal(ok.status, 200);
+    const data = await ok.json();
+    assert.equal(data.ok, true);
+    assert.equal(typeof data.pages, 'number');
+
+    const bad = await fetch(`${base}/api/check-docx`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '  ' }),
+    });
+    assert.equal(bad.status, 422);
+  });
 });

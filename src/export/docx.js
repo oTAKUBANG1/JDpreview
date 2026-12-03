@@ -9,6 +9,8 @@ const MIME = {
   styles: 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml',
   core: 'application/vnd.openxmlformats-package.core-properties+xml',
   header: 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml',
+  footer: 'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml',
+  numbering: 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml',
 };
 
 function xmlEscape(text) {
@@ -48,8 +50,13 @@ export function textToParagraphs(text, template) {
     firstContent = false;
     if (/^[-–—•·]\s+/.test(line)) {
       const body = line.replace(/^[-–—•·]\s+/, '');
+      // 真列表：numPr 引用 numbering.xml 里的定义。
+      // 以前是手写「• 」前缀，Word 里改不了符号、也不能多级。
       out.push(
-        paragraph(`${run('• ')}${run(body)}`, '<w:pStyle w:val="ListParagraph"/>'),
+        paragraph(
+          run(body),
+          '<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>',
+        ),
       );
       continue;
     }
@@ -73,6 +80,8 @@ export const DOCX_TEMPLATES = {
     spacingAfter: 80,
     margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 },
     header: '',
+    footer: '',
+    headingStyle: 'line',
   },
   compact: {
     label: '紧凑（内容多时用）',
@@ -82,6 +91,8 @@ export const DOCX_TEMPLATES = {
     spacingAfter: 56,
     margins: { top: 900, right: 900, bottom: 900, left: 900 },
     header: '',
+    footer: '第 %PAGE% 页',
+    headingStyle: 'line',
   },
   roomy: {
     label: '舒展（带页眉）',
@@ -91,21 +102,29 @@ export const DOCX_TEMPLATES = {
     spacingAfter: 120,
     margins: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
     header: '简历',
+    footer: '页码',
+    headingStyle: 'line',
   },
   ats: {
     label: 'ATS 友好（单栏）', font: { ascii: 'Arial', eastAsia: '等线' },
     size: 21, lineHeight: 290, spacingAfter: 72,
-    margins: { top: 1020, right: 1134, bottom: 1020, left: 1134 }, header: '', headingColor: '111827', nameColor: '111827',
+    margins: { top: 1020, right: 1134, bottom: 1020, left: 1134 }, header: '', footer: '',
+    headingColor: '111827', nameColor: '111827',
+    headingStyle: 'plain',
   },
   blue: {
     label: '商务蓝', font: { ascii: 'Aptos', eastAsia: '微软雅黑' },
     size: 21, lineHeight: 300, spacingAfter: 85,
-    margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 }, header: '', headingColor: '1D4ED8', nameColor: '1D4ED8',
+    margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 }, header: '', footer: '',
+    headingColor: '1D4ED8', nameColor: '1D4ED8',
+    headingStyle: 'block',
   },
   teal: {
     label: '沉静青绿', font: { ascii: 'Calibri', eastAsia: '等线' },
     size: 21, lineHeight: 312, spacingAfter: 92,
-    margins: { top: 1180, right: 1180, bottom: 1180, left: 1180 }, header: '', headingColor: '0F766E', nameColor: '0F766E',
+    margins: { top: 1180, right: 1180, bottom: 1180, left: 1180 }, header: '', footer: '',
+    headingColor: '0F766E', nameColor: '0F766E',
+    headingStyle: 'block',
   },
 };
 
@@ -117,18 +136,72 @@ export function documentXml(text, template) {
   const tpl = template ?? DOCX_TEMPLATES.plain;
   const m = tpl.margins;
   // 只有带页眉的模板才引入 r: 命名空间和 headerReference，避免改动默认产物的字节
-  const nsR = tpl.header ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' : '';
+  const needR = tpl.header || tpl.footer;
+  const nsR = needR ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' : '';
   const headerRef = tpl.header ? '\n      <w:headerReference w:type="default" r:id="rId2"/>' : '';
+  const footerRef = tpl.footer ? '\n      <w:footerReference w:type="default" r:id="rId4"/>' : '';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"${nsR}>
   <w:body>
     ${textToParagraphs(text, tpl)}
-    <w:sectPr>${headerRef}
+    <w:sectPr>${headerRef}${footerRef}
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="851" w:footer="992" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
+}
+
+/**
+ * 区块标题的三种形态：
+ * - line：标题下加一条细下边框（最常用，像简历模板里的分区线）
+ * - block：标题加浅色底纹（视觉更重，适合分块明显的排版）
+ * - plain：只加粗（ATS 解析最安全）
+ */
+export function headingDecor(tpl) {
+  const style = tpl?.headingStyle ?? 'plain';
+  const color = tpl?.headingColor ?? '4B5563';
+  if (style === 'line') {
+    return `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="2" w:color="${color}"/></w:pBdr>`;
+  }
+  if (style === 'block') {
+    return `<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>`;
+  }
+  return '';
+}
+
+/** 项目符号列表定义。Word 靠 numbering.xml + 段落里的 numPr 才认这是列表。 */
+export function numberingXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="0">
+    <w:multiLevelType w:val="hybridMultilevel"/>
+    <w:lvl w:ilvl="0">
+      <w:start w:val="1"/>
+      <w:numFmt w:val="bullet"/>
+      <w:lvlText w:val="•"/>
+      <w:lvlJc w:val="left"/>
+      <w:pPr><w:ind w:left="420" w:hanging="210"/></w:pPr>
+      <w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:hint="default"/></w:rPr>
+    </w:lvl>
+  </w:abstractNum>
+  <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+</w:numbering>`;
+}
+
+/** 页脚：第 X 页 / 共 Y 页。用 fldSimple 引用 PAGE / NUMPAGES 域，Word 会自己算。 */
+export function footerXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p>
+    <w:pPr><w:jc w:val="center"/></w:pPr>
+    <w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">第 </w:t></w:r>
+    <w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>
+    <w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve"> 页 / 共 </w:t></w:r>
+    <w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>
+    <w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve"> 页</w:t></w:r>
+  </w:p>
+</w:ftr>`;
 }
 
 function stylesXml(template) {
@@ -157,6 +230,7 @@ function stylesXml(template) {
     <w:next w:val="Normal"/>
     <w:pPr>
       <w:keepNext/><w:spacing w:before="240" w:after="120"/>
+      ${headingDecor(tpl)}
       <w:outlineLvl w:val="0"/>
     </w:pPr>
     <w:rPr><w:b/><w:bCs/>${tpl.headingColor ? `<w:color w:val="${tpl.headingColor}"/>` : ''}<w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr>
@@ -173,6 +247,46 @@ function stylesXml(template) {
 </w:styles>`;
 }
 
+const TWIP_EMU = 635; // 1 twip = 1/20 pt = 635 EMU
+
+/**
+ * 估算这份文本在某个模板下会排几页。
+ *
+ * 这是**估算**：Word 的断行、避头尾、图片环绕都算不进来，只能按「字号 × 行高 × 估算行数」累加。
+ * 用途是导出前提示「可能超页」，不是精确排版 —— 所以口径写「估算」。
+ * @returns {{pages:number, limit:number, over:number, usedEmu:number, pageEmu:number}}
+ */
+export function estimateDocxPages(text, templateName = 'plain', limit = 2) {
+  const tpl = getDocxTemplate(templateName);
+  const m = tpl.margins;
+  // A4：11906 × 16838 twip
+  const widthEmu = (11906 - m.left - m.right) * TWIP_EMU;
+  const pageEmu = (16838 - m.top - m.bottom) * TWIP_EMU;
+  const bodySize = tpl.size / 2; // 半磅 → pt
+  const lineEmu = bodySize * (tpl.lineHeight / 240) * 12700;
+  const gapEmu = tpl.spacingAfter * TWIP_EMU;
+
+  let used = 0;
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const isHeading = line.startsWith('## ');
+    const isBullet = /^[-–—•·]\s+/.test(line);
+    const content = isHeading ? line.slice(3).trim() : isBullet ? line.replace(/^[-–—•·]\s+/, '') : line;
+    // 标题比正文大一号（styles 里 Heading1 是 26 半磅 = 13pt）
+    const size = isHeading ? 13 : bodySize;
+    const usable = isHeading ? widthEmu : isBullet ? widthEmu - 420 * TWIP_EMU : widthEmu;
+    const chars = lineEmu > 0 ? usable / (size * 12700) : 1;
+    // 中文按 1 字宽、英文按半字宽，这里用「平均 0.75 字宽」粗估每行能放多少字
+    const perLine = Math.max(1, Math.floor(chars / 0.75));
+    const rows = Math.max(1, Math.ceil(content.length / perLine));
+    used += rows * (size * (tpl.lineHeight / 240) * 12700) + gapEmu;
+  }
+
+  const pages = Math.max(1, Math.ceil(used / pageEmu));
+  return { pages, limit, over: Math.max(0, pages - limit), usedEmu: Math.round(used), pageEmu: Math.round(pageEmu) };
+}
+
 /**
  * @param {{text: string, title?: string, author?: string}} opts
  * @returns {Buffer} .docx
@@ -180,6 +294,8 @@ function stylesXml(template) {
 export function buildDocx({ text = '', title = '对齐版简历', author = '', template = 'plain' } = {}) {
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   const tpl = getDocxTemplate(template);
+  const wantNumbering = true;           // 列表一律走真列表
+  const wantFooter = Boolean(tpl.footer); // 页码按模板开关
   const files = [
     {
       name: '[Content_Types].xml',
@@ -191,6 +307,8 @@ export function buildDocx({ text = '', title = '对齐版简历', author = '', t
   <Override PartName="/word/styles.xml" ContentType="${MIME.styles}"/>
   <Override PartName="/docProps/core.xml" ContentType="${MIME.core}"/>
   ${tpl.header ? '<Override PartName="/word/header1.xml" ContentType="' + MIME.header + '"/>' : ''}
+  ${wantNumbering ? '<Override PartName="/word/numbering.xml" ContentType="' + MIME.numbering + '"/>' : ''}
+  ${wantFooter ? '<Override PartName="/word/footer1.xml" ContentType="' + MIME.footer + '"/>' : ''}
 </Types>`,
     },
     {
@@ -207,10 +325,14 @@ export function buildDocx({ text = '', title = '对齐版简历', author = '', t
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   ${tpl.header ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : ''}
+  ${wantNumbering ? '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>' : ''}
+  ${wantFooter ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : ''}
 </Relationships>`,
     },
     { name: 'word/document.xml', data: documentXml(text, tpl) },
     { name: 'word/styles.xml', data: stylesXml(tpl) },
+    ...(wantNumbering ? [{ name: 'word/numbering.xml', data: numberingXml() }] : []),
+    ...(wantFooter ? [{ name: 'word/footer1.xml', data: footerXml() }] : []),
     ...(tpl.header
       ? [
           {

@@ -284,7 +284,11 @@ export function normalizeDeck(raw = {}) {
     if (sectionTitle && !sectionOrder.includes(sectionTitle)) sectionOrder.push(sectionTitle);
     // 版式字段：layout 必须在注册表里，否则清空交给自动推断；layoutMode 只认 auto/manual
     const layout = LAYOUT_IDS.includes(page?.layout) ? page.layout : '';
-    const layoutMode = page?.layoutMode === 'manual' ? 'manual' : 'auto';
+    // 「给了版式」本身就是一种意图：没明说 auto 就按手动处理。
+    // v1.9 的 bug 就出在这 —— 样稿写了 layout:'two-col'，但 layoutMode 默认 auto，
+    // 于是 inferLayout 把它推成 bullet-list，两栏数据白给了。
+    const layoutMode =
+      page?.layoutMode === 'manual' ? 'manual' : page?.layoutMode === 'auto' ? 'auto' : layout ? 'manual' : 'auto';
     // 注意：这里**不能**用 safeLine —— 它内部会 cleanLine，把行首的「4.」当编号剥掉，
     // 「4.1%」会变成「1%」（v1.8 第 2 轮真机上就是这个 bug）。数值只做去空白和截断。
     const plain = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -296,6 +300,17 @@ export function normalizeDeck(raw = {}) {
       .map((x) => ({ when: plain(x?.when, 24), what: plain(x?.what, 60) }))
       .filter((x) => x.when || x.what)
       .slice(0, 5);
+    // 两栏数据：two-col 版式读 page.columns，不保留白名单就会「只有标题、两栏全空」
+    const columns = (Array.isArray(page?.columns) ? page.columns : [])
+      .map((c) => ({
+        title: plain(c?.title, 40),
+        bullets: (Array.isArray(c?.bullets) ? c.bullets : [])
+          .map((b) => plain(b, 200))
+          .filter(Boolean)
+          .slice(0, 6),
+      }))
+      .filter((c) => c.title || c.bullets.length)
+      .slice(0, 4);
     const quoteRaw = page?.quote && typeof page.quote === 'object' ? page.quote : null;
     const quote = quoteRaw
       ? { text: safeLine(quoteRaw.text ?? '', 120), source: safeLine(quoteRaw.source ?? '', 40) }
@@ -311,6 +326,7 @@ export function normalizeDeck(raw = {}) {
       layoutMode,
       metrics,
       steps,
+      columns,
       quote,
       imageAlt: safeLine(page?.imageAlt ?? '', 60),
       source_lines: Array.isArray(page?.source_lines) ? page.source_lines.slice(0, 20) : [],

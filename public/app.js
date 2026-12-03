@@ -1010,6 +1010,22 @@ async function exportDocx() {
   if (!text.trim()) return showError('没有可导出的简历内容。');
   const title = currentTitle();
   try {
+    // 先估页数：超了让用户自己决定，不拦着
+    try {
+      const check = await fetch('/api/check-docx', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text, template: $('#docxTemplate')?.value ?? 'plain' }),
+      }).then((r) => r.json());
+      if (check?.ok && check.over > 0) {
+        const go = confirm(
+          `按当前模板估算约 ${check.pages} 页，超过常用的 ${check.limit} 页。\n\n仍然导出吗？（估算值，以 Word 实际排版为准）`,
+        );
+        if (!go) return;
+      }
+    } catch {
+      /* 估算失败不影响导出 */
+    }
     const res = await fetch('/api/export/docx', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

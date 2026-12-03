@@ -2,12 +2,12 @@
 
 ## 项目：简历 × JD 对齐 Agent（D:\JDpreview）
 
-**当前状态（2026-12-02）**：v1.9.0。版式系统两轮完成：9 种版式（封面/目录/大标题/要点/两栏/大数字/时间线/左文右图/引用）+ 自动推断 + UI 手选 + 溢出检查。190 用例全绿。版式系统第 1 轮完成：设计 token（字号/间距/语义色/栅格）+ 5 种版式 + 文本度量与溢出检查。184 用例全绿，5 套主题 × 真机验证通过。**PPTX 在 PowerPoint 里打不开的 bug 已修**（根因是手写骨架，改用 python-pptx 生成的 assets/pptx-base.pptx，运行时注入内容）。模板扩到 5 套 PPTX + 6 套 DOCX，样稿在 docs/templates/，全部真机验证。171 用例全绿。v1.5 之后做了 T9 同义匹配（别名分级 + 真实写法补齐），真实简历对齐度 71→100、结论变「可投递」，反向测试（不相关简历）仍为 0 证明没把分数泛化。169 用例全绿。v1.4 的四页外壳之上，用真实简历跑了一遍并修掉三个真问题，再按反馈补了 PPT 页面类型模板、DOCX 排版模板、导出合一、使用说明页。163 用例全绿，Edge 两轮走查通过（含 0.0.0.0 部署文案、PDF→PPT 交接、刷新不丢）。
+**当前状态（2026-12-03）**：v1.10.0。DOCX 排版升级（真 numPr 列表 / 标题三变体 / 页脚页码 / 页数估算），并修掉 v1.9.0 外部 QA 的两个 P1：两栏内容被丢、样稿含真实个人信息。197 用例全绿。版式系统两轮完成：9 种版式（封面/目录/大标题/要点/两栏/大数字/时间线/左文右图/引用）+ 自动推断 + UI 手选 + 溢出检查。190 用例全绿。版式系统第 1 轮完成：设计 token（字号/间距/语义色/栅格）+ 5 种版式 + 文本度量与溢出检查。184 用例全绿，5 套主题 × 真机验证通过。**PPTX 在 PowerPoint 里打不开的 bug 已修**（根因是手写骨架，改用 python-pptx 生成的 assets/pptx-base.pptx，运行时注入内容）。模板扩到 5 套 PPTX + 6 套 DOCX，样稿在 docs/templates/，全部真机验证。171 用例全绿。v1.5 之后做了 T9 同义匹配（别名分级 + 真实写法补齐），真实简历对齐度 71→100、结论变「可投递」，反向测试（不相关简历）仍为 0 证明没把分数泛化。169 用例全绿。v1.4 的四页外壳之上，用真实简历跑了一遍并修掉三个真问题，再按反馈补了 PPT 页面类型模板、DOCX 排版模板、导出合一、使用说明页。163 用例全绿，Edge 两轮走查通过（含 0.0.0.0 部署文案、PDF→PPT 交接、刷新不丢）。
 
 - 启动：`node src/server.js` → http://127.0.0.1:3080
   - `/` 项目总览 · `/resume.html` 简历优化 · `/deck.html` PPT 制作 · `/pdf.html` PDF 材料 · `/help.html` 使用说明
   - 演示：`/resume.html?demo=1`（自动填示例跑一遍）
-- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 190 条
+- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 197 条
 - 人工验收辅助：`python scripts/verify-pptx.py <文件>`（第三方库复读，不等于真机打开）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
 - UI 设计源：`D:\project-demo\jdpreview-design\WORKBENCH-UI原型.html`（评审产出，只作参考，不入库到 JDpreview）
@@ -92,6 +92,8 @@ decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phra
 24. **PPTX 骨架不要手写**：master / layout / contentTypes 这一层自己拼极易被 PowerPoint 判死，而且报错信息毫无指向性（只说「文件损坏」）。现在用 `scripts/build-pptx-base.mjs` 生成 `assets/pptx-base.pptx`，我们只注入 slide 和主题。想改骨架先跑这个脚本再真机验证。
 25. **Office 默认主题的中文字体在 script="Hans"**：`<a:ea typeface=""/>` 是空串，真正生效的是 `<a:font script="Hans" typeface="宋体"/>`。只改 a:ea 没用（这次就踩了，导出全是宋体）。
 26. **PowerShell 的 COM 输出会把中文换行搅乱**：逐行打印 slide 文本时中文多行会并到上一行，看起来像「这页没内容」。**验证内容要用 python-pptx 读 XML**，不要信 PowerShell 的文本输出。
+27c. **「给了数据」和「让系统决定」要能区分**：样稿写了 `layout: two-col`，但 `layoutMode` 默认 auto，inferLayout 把空要点推成 bullet-list，显式版式被静默忽略（v1.9 QA 的 P1）。默认值应该是「给了明确意图就照做，没给才推断」。
+27d. **样稿不许用真实数据**：`build-template-samples.mjs` 之前读真实简历，生成的 6 份 DOCX 带着真实姓名/手机/邮箱进了仓库和审查包（v1.9 QA 的 P2）。生成示例的脚本必须内置虚构数据，并在生成后脚本校验一遍。
 27b. **干净化函数不能乱用在数值上**：`cleanLine` 会剥掉行首编号，「4.1%」变成「1%」。metrics / steps 这类数值字段只做去空白和截断。
 27a. **字号走两层换算会炸**：版式层传 EMU（44×12700）、渲染层又 ×100 → `sz="55880000"` 超出 OOXML 上限（400000），PowerPoint 直接判文件损坏。**约定：版式层只传 pt，渲染层负责 ×100**。`test/layout.test.js` 有专门断言盯着这个。
 27. **用 node 生成 .ps1，不要用 bash heredoc**：heredoc 会把 PowerShell 的 {} 和 $ 弄坏（报「Try 语句缺少 Catch」）。写 ps1 用 `fs.writeFileSync` + 数组 join。

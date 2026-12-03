@@ -238,3 +238,37 @@ test('引用与左文右图版式的基本结构', () => {
   assert.ok(img.shapes.some((s) => s.name === 'Image Placeholder'), '要有图位占位框');
   assert.ok(img.shapes.some((s) => s.name === 'Body'));
 });
+
+test('给了 layout 就该用它：不能被默认 auto 吞掉', () => {
+  // v1.9 QA 的 P1：样稿写了 layout:'two-col'，但 layoutMode 默认 auto，
+  // inferLayout 把空要点推成 bullet-list，两栏数据白给，页面只剩标题。
+  const deck = normalizeDeck({
+    title: 'x',
+    pages: [
+      {
+        type: 'content',
+        layout: 'two-col',
+        title: '两栏',
+        bullets: [],
+        columns: [{ title: 'A', bullets: ['a1'] }, { title: 'B', bullets: ['b1'] }],
+      },
+    ],
+  });
+  assert.equal(deck.pages[0].layoutMode, 'manual', '给了 layout 默认按手动');
+  assert.equal(resolveLayout(deck.pages[0]), 'two-col');
+  // 两栏数据也必须活下来
+  assert.equal(deck.pages[0].columns.length, 2);
+  const out = renderPage(deck.pages[0], ctx());
+  const cols = out.shapes.filter((s2) => s2.name.startsWith('Column'));
+  assert.equal(cols.length, 2, '两栏都要渲染出来');
+  assert.ok(cols[0].paragraphs.some((p2) => p2.text === 'a1'));
+});
+
+test('显式 auto 仍然优先：不会被 layout 绑死', () => {
+  const deck = normalizeDeck({
+    title: 'x',
+    pages: [{ type: 'content', layout: 'two-col', layoutMode: 'auto', title: 'T', bullets: ['成本 120 元', '跳出率 62%'] }],
+  });
+  assert.equal(deck.pages[0].layoutMode, 'auto');
+  assert.equal(resolveLayout(deck.pages[0]), 'big-number', 'auto 模式下按内容推断');
+});

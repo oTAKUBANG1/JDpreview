@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { analyze } from './engine/pipeline.js';
 import { gate } from './engine/gate.js';
 import { applyDecisions } from './engine/compose.js';
-import { buildDocx } from './export/docx.js';
+import { buildDocx, estimateDocxPages } from './export/docx.js';
 import { buildPptx, PPTX_MIME } from './export/pptx.js';
 import { outlineFromMaterial, normalizeDeck, qualityCheck } from './deck/outline.js';
 import { buildDiff, attributeRemovals } from './engine/diff.js';
@@ -111,7 +111,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.9.0',
+          version: '1.10.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -225,6 +225,18 @@ export function createApp(options = {}) {
           template: String(body.template ?? 'plain'),
         });
         return attachment(res, buf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
+      }
+
+      // —— 导出前估算页数：超页时提示，不阻止导出 ——
+      if (req.method === 'POST' && url.pathname === '/api/check-docx') {
+        const body = await readBody(req);
+        const text = String(body.text ?? '');
+        if (!text.trim()) return json(res, 422, { ok: false, error: '没有可估算的简历内容' });
+        const limit = Math.max(1, Math.min(9, Number(body.limit ?? 2)));
+        return json(res, 200, {
+          ok: true,
+          ...estimateDocxPages(text, String(body.template ?? 'plain'), limit),
+        });
       }
 
       // —— 简历版本库（保存 / 列出 / 读取 / 导出 / 删除） ——
