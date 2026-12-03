@@ -128,7 +128,7 @@ export const DOCX_TEMPLATES = {
     headingColor: '0F766E', nameColor: '0F766E',
     headingStyle: 'line',
     layout: 'sidebar',
-    sidebarFill: 'F5F7FA',
+    sidebarFill: 'EEF2F7',
   },
   teal: {
     label: '沉静青绿', font: { ascii: 'Calibri', eastAsia: '等线' },
@@ -250,7 +250,7 @@ export function sidebarBody(text, tpl) {
       <w:tblGrid><w:gridCol w:w="${leftW}"/><w:gridCol w:w="${rightW}"/></w:tblGrid>
       <w:tr>
         <w:tc><w:tcPr><w:tcW w:w="${leftW}" w:type="dxa"/>
-          <w:shd w:val="clear" w:color="auto" w:fill="${tpl.sidebarFill ?? 'F5F7FA'}"/>
+          <w:shd w:val="clear" w:color="auto" w:fill="${tpl.sidebarFill ?? 'EEF2F7'}"/>
           <w:tcMar><w:left w:w="160" w:type="dxa"/><w:right w:w="160" w:type="dxa"/><w:top w:w="120" w:type="dxa"/></w:tcMar>
         </w:tcPr>${leftXml}</w:tc>
         <w:tc><w:tcPr><w:tcW w:w="${rightW}" w:type="dxa"/></w:tcPr>${rightXml}</w:tc>
