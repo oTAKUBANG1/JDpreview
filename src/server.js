@@ -10,7 +10,9 @@ import { gate } from './engine/gate.js';
 import { applyDecisions } from './engine/compose.js';
 import { buildDocx, estimateDocxPages } from './export/docx.js';
 import { buildPptx, PPTX_MIME } from './export/pptx.js';
-import { outlineFromMaterial, normalizeDeck, qualityCheck } from './deck/outline.js';
+import { outlineFromMaterial, normalizeDeck, qualityCheck, flattenPages } from './deck/outline.js';
+import { renderPage } from './deck/layouts/index.js';
+import { palette, SLIDE_SIZE } from './deck/design/tokens.js';
 import { buildDiff, attributeRemovals } from './engine/diff.js';
 import { fetchPage } from './fetcher.js';
 import { openStore } from './store.js';
@@ -111,7 +113,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.10.0',
+          version: '1.11.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -340,6 +342,20 @@ export function createApp(options = {}) {
         const body = await readBody(req);
         const deck = normalizeDeck(body.outline ?? body.deck ?? {});
         return json(res, 200, { ok: true, deck, check: qualityCheck(deck) });
+      }
+      // —— 预览渲染：把大纲渲成「与格式无关的结构」，网页预览据此画 DOM ——
+      // 为什么放服务端：版式逻辑只该有一份，前端再实现一遍迟早和导出对不上。
+      if (req.method === 'POST' && url.pathname === '/api/decks/render') {
+        const body = await readBody(req);
+        const deck = normalizeDeck(body.outline ?? {});
+        const size = SLIDE_SIZE[deck.aspect] ?? SLIDE_SIZE['16:9'];
+        const colors = palette(deck.template);
+        const ctx = { size, colors, template: deck.template, subtitle: deck.subtitle || '' };
+        const pages = flattenPages(deck).map((page, i) => {
+          const out = renderPage(page, ctx);
+          return { index: i, id: page.id, type: page.type, layout: out.layout, bg: out.bg, shapes: out.shapes };
+        });
+        return json(res, 200, { ok: true, size, pages, total: pages.length });
       }
       if (req.method === 'GET' && url.pathname === '/api/decks') {
         return json(res, 200, { ok: true, total: store.countDecks(), items: store.listDecks({ limit: 50 }) });

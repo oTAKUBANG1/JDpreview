@@ -742,6 +742,18 @@ tbody tr:hover { background: #fafbfe; }
 .deck-slide-body li { margin-bottom: 4px; }
 .deck-slide-no { position: absolute; right: 10px; bottom: 6px; font-size: 10.5px; color: #9ca3af; }
 
+/* v1.11：预览改由版式结构驱动（/api/decks/render），不再一套 CSS 套到底。
+   下面的元素按 shape 种类还原：rect = 矩形，text = 文本框（内部段落用 flex 排列）。 */
+.pv-slide { position: relative; padding: 0; overflow: hidden; }
+.pv-rect { position: absolute; box-sizing: border-box; }
+.pv-text {
+  position: absolute; display: flex; flex-direction: column;
+  box-sizing: border-box; line-height: 1.5; word-break: break-word;
+}
+.pv-p { margin: 0; white-space: pre-wrap; }
+.pv-bullet { position: relative; padding-left: 1.1em; text-indent: -1.1em; }
+.pv-bullet::before { content: "• "; }
+
 /* 结构页（封面 / 章节 / 结尾）在预览里要一眼看出和内容页不一样 */
 .deck-slide.type-cover, .deck-slide.type-section, .deck-slide.type-end { background: #fafbff; }
 .deck-slide-cover {

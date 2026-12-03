@@ -11,6 +11,7 @@ import './profile.test.js';
 import './advice.test.js';
 import './realdata.test.js';
 import './preview.test.js';
+import './render-consistency.test.js';
 import './gate.test.js';
 import './pipeline.test.js';
 import './server.test.js';

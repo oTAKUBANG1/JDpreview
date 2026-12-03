@@ -115,7 +115,8 @@ const PAGE_TYPE_LABEL = {
   end: '结尾',
 };
 // 这几类页面本来就不该有要点，编辑器里不显示要点输入
-const NO_BULLET_TYPES = new Set(['cover', 'section', 'end']);
+// 这些页面的版式由页面类型固定，不给用户换：封面、目录、章节过渡、结尾
+const NO_BULLET_TYPES = new Set(['cover', 'toc', 'section', 'end']);
 
 /** 按 section_title 把页面分组；结构页（封面/目录/结尾）没有节名，单独成组 */
 function groupPages(pages) {
@@ -204,41 +205,75 @@ function renderOutline() {
     .join('');
 }
 
-function renderPreview() {
-  const tpl = $('#deckTemplate').value || deck.template;
-  const aspect = $('#deckAspect').value || deck.aspect;
-  $$('.deck-slide').forEach((n) => n.remove());
-  $('#deckPreview').innerHTML = deck.pages
-    .map((page, i) => {
-      const cls = `deck-slide ${tpl} type-${esc(page.type)} ${aspect === '4:3' ? 'ratio-43' : ''}`;
-      const no = `<div class="deck-slide-no">${i + 1}</div>`;
-      const bar = '<div class="deck-slide-bar"></div>';
-      const title = page.title ? esc(page.title) : '<span class="empty">（无标题）</span>';
+// —— 页面预览 ——
+// 关键：**不自己实现版式**。调用 /api/decks/render 拿到与 PPTX 导出同源的 shape 结构，
+// 再按 EMU→px 比例画成绝对定位的 DOM。版式逻辑只有一份，预览和导出才不会各说各话。
+const PREVIEW_WIDTH = 960; // px，16:9 时对应 960×540
 
-      if (page.type === 'cover') {
-        return `<div class="${cls}">${bar}<div class="deck-slide-cover">
-          <div class="deck-slide-big">${title}</div>
-          ${deck.subtitle ? `<div class="deck-slide-sub">${esc(deck.subtitle)}</div>` : ''}
-        </div>${no}</div>`;
-      }
-      if (page.type === 'section') {
-        return `<div class="${cls}">${bar}<div class="deck-slide-cover"><div class="deck-slide-big">${title}</div></div>${no}</div>`;
-      }
-      if (page.type === 'end') {
-        return `<div class="${cls}">${bar}<div class="deck-slide-cover"><div class="deck-slide-big">${title}</div></div>${no}</div>`;
-      }
-      if (page.type === 'toc') {
-        return `<div class="${cls}">${bar}<div class="deck-slide-body">
-          <div class="deck-slide-title">${title}</div>
-          <ul class="deck-slide-toc">${page.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
-        </div>${no}</div>`;
-      }
-      return `<div class="${cls}">${bar}<div class="deck-slide-body">
-        <div class="deck-slide-title">${title}</div>
-        <ul>${page.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
-      </div>${no}</div>`;
+let previewSeq = 0;
+let previewTimer = null;
+
+function renderPreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(doPreview, 150);
+}
+
+async function doPreview() {
+  if (!deck) return;
+  const box = $('#deckPreview');
+  const seq = (previewSeq += 1);
+  try {
+    const res = await fetch('/api/decks/render', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ outline: deck }),
+    });
+    const data = await res.json();
+    // 输入很快时会有多个请求在飞，只认最后一次
+    if (seq !== previewSeq || !data.ok) return;
+    box.innerHTML = data.pages
+      .map((page) => slideHtml(page, data.size))
+      .join('');
+  } catch {
+    box.innerHTML = '<p class="empty">预览渲染失败（不影响导出）。</p>';
+  }
+}
+
+function slideHtml(page, size) {
+  const scale = PREVIEW_WIDTH / size.cx;
+  const w = PREVIEW_WIDTH;
+  const h = Math.round(size.cy * scale);
+  const shapes = (page.shapes ?? []).map((s) => shapeHtml(s, scale)).join('');
+  return `<div class="deck-slide pv-slide" style="width:${w}px;height:${h}px;background:#${page.bg}">
+    ${shapes}
+    <span class="deck-slide-no">${page.index + 1}</span>
+  </div>`;
+}
+
+/** 与 PPTX 一样的 shape 种类：rect（矩形/装饰/占位）和 text（文本框） */
+function shapeHtml(shape, scale) {
+  const b = shape.box ?? { x: 0, y: 0, cx: 0, cy: 0 };
+  const geo = `left:${Math.round(b.x * scale)}px;top:${Math.round(b.top ?? b.y) }px;`.replace(/top:d+px;/, `top:${Math.round(b.y * scale)}px;`);
+  const box = `${geo}width:${Math.round(b.cx * scale)}px;height:${Math.round(b.cy * scale)}px;`;
+
+  if (shape.kind === 'rect') {
+    const line = shape.line
+      ? `border:${Math.max(1, Math.round((shape.line.width ?? 1) * scale))}px solid #${shape.line.color};`
+      : '';
+    return `<div class="pv-rect" style="${box}background:#${shape.fill};${line}"></div>`;
+  }
+
+  const align = shape.align === 'ctr' ? 'center' : 'left';
+  const anchor = { t: 'flex-start', b: 'flex-end', ctr: 'center' }[shape.anchor] ?? 'flex-start';
+  const paras = (shape.paragraphs ?? [])
+    .filter((p) => p && p.text)
+    .map((p) => {
+      // 1pt = 12700 EMU；px = pt × 12700 × scale。960px 宽时正好 1pt = 1px
+      const px = Math.round(((p.size ?? 18) * 12700 * scale) * 100) / 100;
+      return `<div class="pv-p${p.bullet ? ' pv-bullet' : ''}" style="font-size:${px}px;color:#${p.color};font-weight:${p.bold ? 700 : 400}">${esc(p.text)}</div>`;
     })
     .join('');
+  return `<div class="pv-text" style="${box}text-align:${align};justify-content:${anchor}">${paras}</div>`;
 }
 
 function renderCheck(check) {
