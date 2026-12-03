@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { inflateRawSync } from 'node:zlib';
-import { buildDocx, estimateDocxPages } from '../src/export/docx.js';
+import { buildDocx, estimateDocxPages, splitIntoSections, sidebarBody, getDocxTemplate } from '../src/export/docx.js';
 import { openStore } from '../src/store.js';
 import { createApp } from '../src/server.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
@@ -396,4 +396,64 @@ test('接口：/api/check-docx 返回估算结果，空内容 422', async () => 
     });
     assert.equal(bad.status, 422);
   });
+});
+
+// —— v1.12.0 两栏侧边布局 ——
+test('splitIntoSections：按 ## 切块，第一个标题之前算头部', () => {
+  const text = `示例姓名
+138-0000-0000
+
+## 工作经历
+示例公司 2020-2023
+- 一条
+
+## 技能特长
+- Java`;
+  const { header, sections } = splitIntoSections(text);
+  assert.deepEqual(header, ['示例姓名', '138-0000-0000']);
+  assert.deepEqual(sections.map((s) => s.heading), ['工作经历', '技能特长']);
+  assert.equal(sections[0].lines.length, 2);
+});
+
+test('sidebarBody：技能/教育进左栏，经历进右栏', () => {
+  const text = `示例姓名
+## 工作经历
+示例公司
+- 一条
+## 技能特长
+- Java
+## 教育背景
+示例大学`;
+  const sb = sidebarBody(text, getDocxTemplate('sidebar'));
+  assert.equal(sb.ok, true);
+  assert.ok(sb.body.includes('<w:tbl>'), '要用表格做两栏');
+  const [left, right] = sb.body.split('<w:tc>').slice(1);
+  assert.ok(left.includes('技能特长') && left.includes('教育背景'), '左栏应放技能和教育');
+  assert.ok(right.includes('工作经历'), '右栏应放经历');
+  assert.equal(left.includes('工作经历'), false, '经历不能漏到左栏');
+});
+
+test('sidebarBody：只有一侧有内容时退回单栏，不留半页空白', () => {
+  const onlyWork = `示例姓名
+## 工作经历
+- 一条`;
+  assert.equal(sidebarBody(onlyWork, getDocxTemplate('sidebar')).ok, false);
+});
+
+test('sidebar 模板：导出文件里有表格、无边框、两列宽度正确', () => {
+  const text = `示例姓名
+## 工作经历
+- 一条
+## 技能特长
+- Java`;
+  const files = readZipEntries(buildDocx({ text, template: 'sidebar' }));
+  const doc = files.get('word/document.xml').toString('utf8');
+  assert.match(doc, /<w:tbl>/);
+  assert.match(doc, /<w:tblGrid><w:gridCol w:w="\d+"\/><w:gridCol w:w="\d+"\/><\/w:tblGrid>/);
+  assert.match(doc, /w:val="none"/, '表格不要边框');
+  // 两列宽度加起来应等于可用宽度
+  const grid = [...doc.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map((m) => Number(m[1]));
+  assert.equal(grid.length, 2);
+  const usable = 11906 - 1000 - 1000;
+  assert.ok(Math.abs(grid[0] + grid[1] - usable) <= 2, `两列合计 ${grid[0] + grid[1]} 应约等于 ${usable}`);
 });

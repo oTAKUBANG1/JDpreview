@@ -119,6 +119,16 @@ export const DOCX_TEMPLATES = {
     headingColor: '1D4ED8', nameColor: '1D4ED8',
     headingStyle: 'block',
   },
+  sidebar: {
+    label: '两栏侧边（左技能 / 右经历）',
+    font: { ascii: 'Aptos', eastAsia: '微软雅黑' },
+    size: 20, lineHeight: 280, spacingAfter: 60,
+    margins: { top: 1000, right: 1000, bottom: 1000, left: 1000 },
+    header: '', footer: '',
+    headingColor: '0F766E', nameColor: '0F766E',
+    headingStyle: 'line',
+    layout: 'sidebar',
+  },
   teal: {
     label: '沉静青绿', font: { ascii: 'Calibri', eastAsia: '等线' },
     size: 21, lineHeight: 312, spacingAfter: 92,
@@ -132,6 +142,111 @@ export function getDocxTemplate(name) {
   return DOCX_TEMPLATES[name] ?? DOCX_TEMPLATES.plain;
 }
 
+// —— 两栏侧边布局 ——
+// DOCX 里做「左窄右宽」最稳的是无边框表格，而不是分节两栏（分节两栏会等宽且难控制）。
+// 左栏放技能/教育/证书这类短块，右栏放经历 —— 这是现在主流简历最常见的结构。
+
+/** 按 `## 标题` 把文本切成 { 头部, 区块[] }。头部是第一个标题之前的姓名/联系方式。 */
+export function splitIntoSections(text) {
+  const header = [];
+  const sections = [];
+  let current = null;
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('## ')) {
+      current = { heading: line.slice(3).trim(), lines: [] };
+      sections.push(current);
+    } else if (current) {
+      current.lines.push(line);
+    } else {
+      header.push(line);
+    }
+  }
+  return { header, sections };
+}
+
+/** 哪些区块放左栏（侧边）。不匹配的一律进右栏（主栏）。 */
+const SIDEBAR_HEADING_RE = /技能|证书|语言|教育|联系方式|个人优势|核心能力|资格|荣誉|获奖/i;
+
+/** 一个单元格里的一串段落 */
+function cellXml(lines, tpl, { sidebar = false } = {}) {
+  const out = [];
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      out.push(paragraph(run(line.slice(3).trim()), '<w:pStyle w:val="Heading1"/>'));
+      continue;
+    }
+    if (/^[-–—•·]\s+/.test(line)) {
+      const body = line.replace(/^[-–—•·]\s+/, '');
+      out.push(
+        paragraph(
+          run(body),
+          '<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>',
+        ),
+      );
+      continue;
+    }
+    // 侧栏里的普通行用小一号灰字，视觉上比主栏弱
+    out.push(
+      paragraph(
+        run(line),
+        sidebar ? '<w:spacing w:after="40"/>' : '',
+      ),
+    );
+  }
+  return out.join('');
+}
+
+/**
+ * 两栏正文。返回 { body, ok }：ok=false 表示没法分栏（一侧为空），调用方应退回单栏。
+ */
+export function sidebarBody(text, tpl) {
+  const { header, sections } = splitIntoSections(text);
+  const left = sections.filter((s) => SIDEBAR_HEADING_RE.test(s.heading));
+  const right = sections.filter((s) => !SIDEBAR_HEADING_RE.test(s.heading));
+  // 一侧空着就分不了栏：硬做会得到半页空白，不如退回单栏
+  if (!left.length || !right.length) return { ok: false, body: '' };
+
+  const m = tpl.margins;
+  const usable = 11906 - m.left - m.right;
+  const leftW = Math.round(usable * 0.32);
+  const rightW = usable - leftW;
+
+  const leftXml = left
+    .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl, { sidebar: true })}`)
+    .join('');
+  const rightXml = right
+    .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl)}`)
+    .join('');
+
+  const headerXml = cellXml(header, tpl).replace(/<w:pStyle w:val="Normal"\/>/g, '');
+
+  const body = `${headerXml}
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:w="${usable}" w:type="dxa"/>
+        <w:tblLayout w:type="fixed"/>
+        <w:tblBorders>
+          <w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+          <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+          <w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+          <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+          <w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+          <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
+        </w:tblBorders>
+        <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="200" w:type="dxa"/></w:tblCellMar>
+      </w:tblPr>
+      <w:tblGrid><w:gridCol w:w="${leftW}"/><w:gridCol w:w="${rightW}"/></w:tblGrid>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcW w:w="${leftW}" w:type="dxa"/></w:tcPr>${leftXml}</w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="${rightW}" w:type="dxa"/></w:tcPr>${rightXml}</w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p/>`;
+  return { ok: true, body };
+}
+
 export function documentXml(text, template) {
   const tpl = template ?? DOCX_TEMPLATES.plain;
   const m = tpl.margins;
@@ -140,10 +255,18 @@ export function documentXml(text, template) {
   const nsR = needR ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' : '';
   const headerRef = tpl.header ? '\n      <w:headerReference w:type="default" r:id="rId2"/>' : '';
   const footerRef = tpl.footer ? '\n      <w:footerReference w:type="default" r:id="rId4"/>' : '';
+  const body =
+    tpl.layout === 'sidebar'
+      ? (() => {
+          const sb = sidebarBody(text, tpl);
+          return sb.ok ? sb.body : textToParagraphs(text, tpl);
+        })()
+      : textToParagraphs(text, tpl);
+
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"${nsR}>
   <w:body>
-    ${textToParagraphs(text, tpl)}
+    ${body}
     <w:sectPr>${headerRef}${footerRef}
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="851" w:footer="992" w:gutter="0"/>
