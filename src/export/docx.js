@@ -128,6 +128,7 @@ export const DOCX_TEMPLATES = {
     headingColor: '0F766E', nameColor: '0F766E',
     headingStyle: 'line',
     layout: 'sidebar',
+    sidebarFill: 'F5F7FA',
   },
   teal: {
     label: '沉静青绿', font: { ascii: 'Calibri', eastAsia: '等线' },
@@ -220,7 +221,16 @@ export function sidebarBody(text, tpl) {
     .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl)}`)
     .join('');
 
-  const headerXml = cellXml(header, tpl).replace(/<w:pStyle w:val="Normal"\/>/g, '');
+  // 姓名用 ResumeName（大号加粗），后面的联系方式用 ContactLine（灰色小字）。
+  // 注意这里不能用 cellXml —— 它不认这两种样式，会被排成普通正文（v1.12 真机截图发现的）。
+  const headerXml = header
+    .map((line, i) => {
+      if (i === 0 && tpl.nameColor) {
+        return paragraph(run(line), '<w:pStyle w:val="ResumeName"/>');
+      }
+      return paragraph(run(line), '<w:pStyle w:val="ContactLine"/>');
+    })
+    .join('');
 
   const body = `${headerXml}
     <w:tbl>
@@ -239,7 +249,10 @@ export function sidebarBody(text, tpl) {
       </w:tblPr>
       <w:tblGrid><w:gridCol w:w="${leftW}"/><w:gridCol w:w="${rightW}"/></w:tblGrid>
       <w:tr>
-        <w:tc><w:tcPr><w:tcW w:w="${leftW}" w:type="dxa"/></w:tcPr>${leftXml}</w:tc>
+        <w:tc><w:tcPr><w:tcW w:w="${leftW}" w:type="dxa"/>
+          <w:shd w:val="clear" w:color="auto" w:fill="${tpl.sidebarFill ?? 'F5F7FA'}"/>
+          <w:tcMar><w:left w:w="160" w:type="dxa"/><w:right w:w="160" w:type="dxa"/><w:top w:w="120" w:type="dxa"/></w:tcMar>
+        </w:tcPr>${leftXml}</w:tc>
         <w:tc><w:tcPr><w:tcW w:w="${rightW}" w:type="dxa"/></w:tcPr>${rightXml}</w:tc>
       </w:tr>
     </w:tbl>
@@ -358,6 +371,7 @@ function stylesXml(template) {
     </w:pPr>
     <w:rPr><w:b/><w:bCs/>${tpl.headingColor ? `<w:color w:val="${tpl.headingColor}"/>` : ''}<w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr>
   </w:style>
+  <w:style w:type="paragraph" w:styleId="ContactLine"><w:name w:val="Contact Line"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="120"/></w:pPr><w:rPr><w:color w:val="6B7280"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr></w:style>
   ${tpl.nameColor ? `<w:style w:type="paragraph" w:styleId="ResumeName"><w:name w:val="Resume Name"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="180"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="${tpl.nameColor}"/><w:sz w:val="34"/><w:szCs w:val="34"/></w:rPr></w:style>` : ''}
   <w:style w:type="paragraph" w:styleId="ListParagraph">
     <w:name w:val="List Paragraph"/>
