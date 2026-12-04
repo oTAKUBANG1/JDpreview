@@ -678,7 +678,7 @@ async function importFile(file, onProgress) {
   const status = $('#deckImportStatus');
   try {
     status.textContent = '正在本地解析…';
-    const result = await fileToText(file, onProgress);
+    const result = await fileToText(file, onProgress, { structured: true });
     const box = $('#deckMaterial');
     box.value = box.value.trim() ? `${box.value}\n\n${result.text}` : result.text;
     const normHint = result.fixed ? ` · 已还原 ${result.fixed} 个异形字` : '';

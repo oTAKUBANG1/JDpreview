@@ -310,3 +310,44 @@ test('版本对比接口：可以拿另一版当基线；不存在的基线返�
     assert.equal(missing.status, 404);
   });
 });
+
+// —— v1.14.0 清除本机数据（D7）——
+test('DELETE /api/data 清空数据并如实返回删除数量', async () => {
+  await withServer(async (base) => {
+    // 用 decks 造数据：它的入参最简单，不依赖 JD/简历解析链
+    const made = await fetch(`${base}/api/decks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: '待清空的演示',
+        outline: { title: '演示', pages: [{ type: 'content', title: 'A', bullets: ['x'] }] },
+      }),
+    });
+    assert.equal(made.status, 200);
+
+    const before = await (await fetch(`${base}/api/decks`)).json();
+    assert.ok(before.items.length >= 1, '清空前应该有演示');
+
+    const res = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.ok(data.cleared.decks >= 1, '应报告删了演示');
+    assert.equal(typeof data.cleared.jds, 'number');
+    assert.equal(typeof data.cleared.versions, 'number');
+
+    const after = await (await fetch(`${base}/api/decks`)).json();
+    assert.equal(after.items.length, 0, '清空后不该还有演示');
+  });
+});
+
+test('DELETE /api/data 可以重复调用（幂等）', async () => {
+  await withServer(async (base) => {
+    const first = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    assert.equal(first.status, 200);
+    const second = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    assert.equal(second.status, 200);
+    const data = await second.json();
+    assert.equal(data.cleared.decks, 0, '已经空了，再删就是 0');
+  });
+});

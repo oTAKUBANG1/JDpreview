@@ -7,7 +7,7 @@
 - 启动：`node src/server.js` → http://127.0.0.1:3080
   - `/` 项目总览 · `/resume.html` 简历优化 · `/deck.html` PPT 制作 · `/pdf.html` PDF 材料 · `/help.html` 使用说明
   - 演示：`/resume.html?demo=1`（自动填示例跑一遍）
-- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 210 条
+- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 217 条
 - 人工验收辅助：`python scripts/verify-pptx.py <文件>`（第三方库复读，不等于真机打开）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
 - UI 设计源：`D:\project-demo\jdpreview-design\WORKBENCH-UI原型.html`（评审产出，只作参考，不入库到 JDpreview）
@@ -93,6 +93,7 @@ decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phra
 25. **Office 默认主题的中文字体在 script="Hans"**：`<a:ea typeface=""/>` 是空串，真正生效的是 `<a:font script="Hans" typeface="宋体"/>`。只改 a:ea 没用（这次就踩了，导出全是宋体）。
 26. **PowerShell 的 COM 输出会把中文换行搅乱**：逐行打印 slide 文本时中文多行会并到上一行，看起来像「这页没内容」。**验证内容要用 python-pptx 读 XML**，不要信 PowerShell 的文本输出。
 27c. **「给了数据」和「让系统决定」要能区分**：样稿写了 `layout: two-col`，但 `layoutMode` 默认 auto，inferLayout 把空要点推成 bullet-list，显式版式被静默忽略（v1.9 QA 的 P1）。默认值应该是「给了明确意图就照做，没给才推断」。
+27g. **方法加错对象上不会报错，只在调用时炸**：store.clearAll 加到了内部 stmt 对象，而 store 对外返回的是另一个对象，接口 500 才发现。**往闭包里的对象加方法前，先确认它是出口那个对象**。
 27f. **DOCX 排版问题结构断言看不出来**：v1.12.0 的 sidebar 我验证了「Word 能开 + 表格 2 列 + 左右归类正确」，但真机上姓名没变大字、左栏下方一片空白 —— 这些只有人眼看截图才发现。**DOCX/PPTX 的视觉验收必须有人眼或截图这一环，XML 断言替代不了**。
 27e. **write 覆盖已有文件前必须先 read**：我把新写的测试命名成 `preview.test.js`，直接盖掉了已存在的 JD 预览测试（6 条），直到数字对不上才发现。命名冲突不报错，只会静默丢测试。
 27d. **样稿不许用真实数据**：`build-template-samples.mjs` 之前读真实简历，生成的 6 份 DOCX 带着真实姓名/手机/邮箱进了仓库和审查包（v1.9 QA 的 P2）。生成示例的脚本必须内置虚构数据，并在生成后脚本校验一遍。

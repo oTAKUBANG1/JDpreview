@@ -118,13 +118,54 @@ export function docxXmlToText(xml) {
     .trim();
 }
 
-export async function docxToText(file) {
+/** 取一个段落里的可见文字：只认 <w:t>，别把域代码（instrText）也捞进来 */
+function paraText(paraXml) {
+  const runs = [...paraXml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map((m) => m[1]);
+  return runs
+    .join('')
+    .replace(/&(amp|lt|gt|quot|apos);/g, (m) => XML_ENTITIES[m])
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+/**
+ * DOCX → 带结构的文本。
+ *
+ * structured=true 时：Heading1..6 → \`## \`，带 numPr 的段落 → \`- \`。
+ * 只给 PPT 材料用 —— 大纲靠 \`## \` 分节。简历那边不开：多出来的符号会干扰简历的分节解析。
+ *
+ * 样式判定用 pStyle 的名字（Word 标准是 Heading1/标题 1），认不出就当普通段落，不猜。
+ */
+export function docxXmlToMarkup(xml, { structured = false } = {}) {
+  const out = [];
+  for (const para of xml.split(/<\/w:p>/)) {
+    const text = paraText(para);
+    if (!text) continue;
+    const style = (para.match(/<w:pStyle w:val="([^"]+)"/) ?? [])[1] ?? '';
+    const isList = /<w:numPr>/.test(para);
+
+    if (structured) {
+      const h = style.match(/^(?:Heading|heading|标题)\s*([1-6])$/);
+      if (h) {
+        // 整体后移一级：我们的格式用 \`## \` 表示一级标题（textToParagraphs 只认这个），
+        // Word 的 Heading1 直接映射成 \`# \` 就对不上了。Heading2 变成 \`### \`，
+        // 下游不认识会当普通文字，但层级信息没丢。
+        out.push('#'.repeat(Number(h[1]) + 1) + ' ' + text);
+        continue;
+      }
+    }
+    out.push(isList ? '- ' + text : text);
+  }
+  return out.join('\n');
+}
+
+export async function docxToText(file, { structured = false } = {}) {
   const buf = new Uint8Array(await file.arrayBuffer());
   const entry = readZipEntry(buf, 'word/document.xml');
   const bytes = entry.method === 0 ? entry.raw : await inflateRaw(entry.raw);
   const xml = new TextDecoder('utf-8').decode(bytes);
-  const text = docxXmlToText(xml);
-  if (!text) throw new Error('DOCX 里没有可提取的文字');
+  const text = docxXmlToMarkup(xml, { structured });
+  if (!text.trim()) throw new Error('DOCX 里没有可提取的文字');
   return { text };
 }
 
@@ -194,11 +235,11 @@ export function normalizeImportedText(text) {
 }
 
 // ---------- 统一入口 ----------
-export async function fileToText(file, onProgress) {
+export async function fileToText(file, onProgress, { structured = false } = {}) {
   const name = file.name.toLowerCase();
   let raw;
   if (name.endsWith('.pdf')) raw = { ...(await pdfToText(file)), kind: 'PDF' };
-  else if (name.endsWith('.docx')) raw = { ...(await docxToText(file)), kind: 'DOCX' };
+  else if (name.endsWith('.docx')) raw = { ...(await docxToText(file, { structured })), kind: 'DOCX' };
   else if (file.type.startsWith('image/')) raw = { ...(await imageToText(file, onProgress)), kind: '图片 OCR' };
   else if (name.endsWith('.doc')) throw new Error('旧版 .doc 不支持，请另存为 .docx 或 PDF');
   else throw new Error('只支持 PDF、DOCX 和图片（PNG/JPG）');

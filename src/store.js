@@ -295,6 +295,23 @@ export function openStore(path = DEFAULT_PATH) {
       return Number(stmt.dCount.get().c);
     },
 
+    /** 清空全部本地数据。返回各表删了多少行，好让界面说清楚删了什么。 */
+    clearAll() {
+      const counts = {
+        jds: Number(db.prepare('DELETE FROM jds').run().changes ?? 0),
+        versions: Number(db.prepare('DELETE FROM resume_versions').run().changes ?? 0),
+        decks: Number(db.prepare('DELETE FROM decks').run().changes ?? 0),
+      };
+      // DELETE 不会缩小文件，VACUUM 把空间还给磁盘 —— 用户点「清除」是想让数据真的没了。
+      // 内存库或 WAL 被占时 VACUUM 可能失败，但不影响「数据已删除」这个事实。
+      try {
+        db.exec('VACUUM');
+      } catch {
+        /* 忽略 */
+      }
+      return counts;
+    },
+
     close() {
       db.close();
     },

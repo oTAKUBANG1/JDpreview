@@ -113,7 +113,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.13.0',
+          version: '1.14.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -227,6 +227,13 @@ export function createApp(options = {}) {
           template: String(body.template ?? 'plain'),
         });
         return attachment(res, buf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
+      }
+
+      // —— 清空本机数据（D7）——
+      // 界面上写着「数据都存在本机」，那就得给一个真正删掉的入口。
+      if (req.method === 'DELETE' && url.pathname === '/api/data') {
+        const cleared = store.clearAll();
+        return json(res, 200, { ok: true, cleared });
       }
 
       // —— 导出前估算页数：超页时提示，不阻止导出 ——

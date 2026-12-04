@@ -9,9 +9,9 @@
 | 产品 | 求职材料工作台（简历 × JD 对齐 + PPT 制作 + PDF 材料，离线规则版） |
 | 形态 | 本地 Web：Node 零依赖 HTTP + 原生前端；四页面共享左侧栏 |
 | 路径 | `D:\JDpreview` |
-| 版本 | v1.13.0（2026-12-03，PPTX 表格版式：原生 a:tbl，可编辑） |
+| 版本 | v1.14.0（2026-12-04，DOCX 富结构导入 + 一键清除本机数据） |
 | 运行 | `node src/server.js` → `http://127.0.0.1:3080`（`/` 总览 · `/resume.html` · `/deck.html` · `/pdf.html`） |
-| 测试 | `node test/all.js`（210 用例） |
+| 测试 | `node test/all.js`（217 用例） |
 | 依赖 | 无运行时第三方依赖；Node ≥ 20 |
 
 ## 页面结构（v1.4）

@@ -162,9 +162,22 @@
           </p>
         </article>
 
+        <article class="card">
+          <div class="cardhead"><h2>清除本机数据</h2></div>
+          <p class="muted" style="font-size:13px;line-height:1.9">
+            上面说「数据都在本机」，那就得给一个真正删掉的入口。
+            点下面这个按钮会清空 JD 池、简历版本库、PPT 演示三张表，并对数据库执行 VACUUM 把空间还给磁盘。
+            <b>删了就找不回来</b>，导出的文件不在这个范围里（那些在你自己的下载目录）。
+          </p>
+          <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button id="clearData" class="danger">清除全部本机数据</button>
+            <span id="clearResult" class="muted" style="font-size:12.5px"></span>
+          </div>
+        </article>
+
         <footer>
           <span>先读懂边界，再谈效果 · 本地运行</span>
-          <span>v1.5 · 使用说明</span>
+          <span>v1.13 · 使用说明</span>
         </footer>
       </main>
     </div>
@@ -172,6 +185,32 @@
     <script type="module">
       import { applyRuntime } from '/runtime.js';
       applyRuntime();
+
+      // 清除本机数据：要输「清空」两个字才执行，避免手滑。
+      const btn = document.getElementById('clearData');
+      const out = document.getElementById('clearResult');
+      btn?.addEventListener('click', async () => {
+        const typed = prompt('这会删掉本机全部 JD、简历版本和 PPT 演示，无法恢复。
+
+确认请输入「清空」两个字：');
+        if (typed !== '清空') {
+          if (typed !== null) out.textContent = '没输对，已取消。';
+          return;
+        }
+        btn.disabled = true;
+        out.textContent = '正在清除…';
+        try {
+          const res = await fetch('/api/data', { method: 'DELETE' });
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || '清除失败');
+          const c = data.cleared || {};
+          out.textContent = `已清除：JD ${c.jds ?? 0} 条、简历版本 ${c.versions ?? 0} 个、PPT 演示 ${c.decks ?? 0} 个。`;
+        } catch (err) {
+          out.textContent = '清除失败：' + (err.message || '未知错误');
+        } finally {
+          btn.disabled = false;
+        }
+      });
     </script>
   </body>
 </html>

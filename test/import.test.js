@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { htmlToText, extractJdSection, fetchPage, isPrivateAddress } from '../src/fetcher.js';
-import { docxXmlToText, normalizeImportedText } from '../public/importers.js';
+import { docxXmlToText, docxXmlToMarkup, normalizeImportedText } from '../public/importers.js';
 
 const HTML = `<!doctype html><html><head><title>AI 产品经理 - 某公司</title>
 <script>var x=1;</script><style>.a{color:red}</style></head>
@@ -154,4 +154,51 @@ test('整段真实简历片段：异形字还原后能和正常写法比对', ()
   const r = normalizeImportedText(raw);
   assert.equal(r.text.includes('工作经验'), true);
   assert.equal(r.text.includes('网络工程师'), true);
+});
+
+// —— v1.14.0 DOCX 富结构导入（T8）——
+test('docxXmlToMarkup：标题转 ##，列表转 -，其余原样', () => {
+  const xml = `
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>工作经历</w:t></w:r></w:p>
+    <w:p><w:r><w:t>示例公司 2020-2023</w:t></w:r></w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>主导重构</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>项目 A</w:t></w:r></w:p>
+  `;
+  const out = docxXmlToMarkup(xml, { structured: true });
+  assert.match(out, /^## 工作经历$/m, 'Heading1 要变成 ##');
+  assert.match(out, /^示例公司 2020-2023$/m, '普通段落原样保留');
+  assert.match(out, /^- 主导重构$/m, '列表要变成 - ');
+  assert.match(out, /^### 项目 A$/m, 'Heading2 要变成 ###');
+});
+
+test('docxXmlToMarkup：structured=false 时不加 ##（简历场景）', () => {
+  const xml = `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>工作经历</w:t></w:r></w:p>`;
+  const out = docxXmlToMarkup(xml, { structured: false });
+  assert.equal(out, '工作经历', '不能给简历加 ##');
+  assert.equal(out.includes('#'), false);
+});
+
+test('docxXmlToMarkup：认不出的样式当普通段落，不瞎猜', () => {
+  const xml = `<w:p><w:pPr><w:pStyle w:val="MyWeirdStyle"/></w:pPr><w:r><w:t>一段话</w:t></w:r></w:p>`;
+  assert.equal(docxXmlToMarkup(xml, { structured: true }), '一段话');
+});
+
+test('docxXmlToMarkup：不把域代码当正文', () => {
+  const xml = `
+    <w:p>
+      <w:r><w:t>第 </w:t></w:r>
+      <w:r><w:instrText> PAGE </w:instrText></w:r>
+      <w:r><w:t> 页</w:t></w:r>
+    </w:p>`;
+  const out = docxXmlToMarkup(xml, { structured: true });
+  assert.equal(out, '第 页', '连续空格会合并成一个');
+  assert.equal(out.includes('PAGE'), false, '域代码不能混进正文');
+});
+
+test('docxXmlToMarkup：空段落跳过，多个 <w:t> 拼成一段', () => {
+  const xml = `
+    <w:p><w:r><w:t>前</w:t></w:r><w:r><w:t>后</w:t></w:r></w:p>
+    <w:p><w:r><w:t> </w:t></w:r></w:p>`;
+  const out = docxXmlToMarkup(xml, { structured: true });
+  assert.equal(out, '前后');
 });
