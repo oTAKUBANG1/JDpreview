@@ -102,8 +102,9 @@
       function renderDeck(deck) {
         document.body.classList.add('deck');
         hint.textContent = 'A4 横向讲义：一页一张，和 PPTX 的内容一致，但不是 16:9 原尺寸';
-        const pages = [];
-        for (const sec of deck.sections ?? []) for (const page of sec.pages ?? []) pages.push(page);
+        // v1.5 起大纲是扁平 pages[]，sections 只剩 { id, title }。
+        // 这里之前还在遍历 sections[].pages[]，打印出来永远是空的。
+        const pages = deck.pages ?? [];
         sheet.innerHTML =
           pages
             .map(

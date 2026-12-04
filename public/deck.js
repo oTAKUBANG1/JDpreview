@@ -254,8 +254,11 @@ function slideHtml(page, size) {
 /** 与 PPTX 一样的 shape 种类：rect（矩形/装饰/占位）和 text（文本框） */
 function shapeHtml(shape, scale) {
   const b = shape.box ?? { x: 0, y: 0, cx: 0, cy: 0 };
-  const geo = `left:${Math.round(b.x * scale)}px;top:${Math.round(b.top ?? b.y) }px;`.replace(/top:d+px;/, `top:${Math.round(b.y * scale)}px;`);
-  const box = `${geo}width:${Math.round(b.cx * scale)}px;height:${Math.round(b.cy * scale)}px;`;
+  // 四个方向都要乘 scale。v1.11 这里取过一个不存在的字段，正则又漏了反斜杠，
+  // 结果 top 直接用了原始 EMU（六位数），所有元素都掉到画布外。
+  const box =
+    `left:${Math.round(b.x * scale)}px;top:${Math.round(b.y * scale)}px;` +
+    `width:${Math.round(b.cx * scale)}px;height:${Math.round(b.cy * scale)}px;`;
 
   if (shape.kind === 'rect') {
     const line = shape.line

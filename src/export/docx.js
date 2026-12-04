@@ -120,7 +120,8 @@ export const DOCX_TEMPLATES = {
     headingStyle: 'block',
   },
   sidebar: {
-    label: '两栏侧边（左技能 / 右经历）',
+    // 用表格实现两栏，很多 ATS 读不到表格里的文字 —— 名字里就写清楚，别只写在文档里
+    label: '两栏侧边（左技能 / 右经历）· 不建议网申',
     font: { ascii: 'Aptos', eastAsia: '微软雅黑' },
     size: 20, lineHeight: 280, spacingAfter: 60,
     margins: { top: 1000, right: 1000, bottom: 1000, left: 1000 },
