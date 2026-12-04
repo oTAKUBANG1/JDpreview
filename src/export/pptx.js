@@ -171,8 +171,8 @@ function tableXml(shape, id, colors) {
  * 图片：p:pic + a:blip。blip 的 r:embed 要指向 slide rels 里的一张图。
  * relId 由 buildPptx 统一分配（它才知道整份 deck 有几张图）。
  */
-function pictureXml(shape, id, relId) {
-  const { box } = shape;
+function pictureXml(shape, id, relId, imgSize = null) {
+  const box = fitBox(shape.box, imgSize);
   const alt = esc(shape.alt || '图片');
   return `<p:pic>
     <p:nvPicPr>
@@ -191,9 +191,34 @@ function pictureXml(shape, id, relId) {
   </p:pic>`;
 }
 
+/**
+ * 图片在框内按比例居中（contain）。
+ *
+ * 以前直接用 shape.box + a:stretch，图会被拉成框的形状 —— 长方形图放进方框就变形。
+ * 这里按原始像素算缩放比，取较小的那个（完整显示），再居中。
+ * 没拿到像素尺寸时退回原框（等价于老的拉伸行为，至少不会算错）。
+ */
+export function fitBox(box, imgSize) {
+  const w0 = Number(imgSize?.width) || 0;
+  const h0 = Number(imgSize?.height) || 0;
+  if (!w0 || !h0) return box;
+  const scale = Math.min(box.cx / w0, box.cy / h0);
+  const cx = Math.round(w0 * scale);
+  const cy = Math.round(h0 * scale);
+  return {
+    x: Math.round(box.x + (box.cx - cx) / 2),
+    y: Math.round(box.y + (box.cy - cy) / 2),
+    cx,
+    cy,
+  };
+}
+
 /** 一个 shape 的 XML。id 从 2 开始（1 是 spTree 自己） */
 function shapeXml(shape, id, colors, imageRels) {
-  if (shape.kind === 'image') return pictureXml(shape, id, imageRels?.get(shape.mediaId) ?? 'rId1');
+  if (shape.kind === 'image') {
+    const rel = imageRels?.get(shape.mediaId);
+    return pictureXml(shape, id, rel?.rId ?? 'rId1', rel?.size ?? null);
+  }
   if (shape.kind === 'table') return tableXml(shape, id, colors);
   const { box } = shape;
   const frame = `<a:xfrm><a:off x="${Math.round(box.x)}" y="${Math.round(box.y)}"/><a:ext cx="${Math.round(box.cx)}" cy="${Math.round(box.cy)}"/></a:xfrm>`;
@@ -359,13 +384,19 @@ export function buildPptx(deck, options = {}) {
       if (!entry) {
         const found = media.read(shape.mediaId);
         if (!found) continue; // 图丢了就当这页没图，不让导出失败
+        const meta = media.meta(shape.mediaId);
         const ext = found.mime === 'image/png' ? 'png' : found.mime === 'image/jpeg' ? 'jpg' : 'webp';
-        entry = { partName: `image${imageFiles.length + 1}.${ext}`, ext, data: found.buffer };
+        entry = { partName: `image${imageFiles.length + 1}.${ext}`, ext, data: found.buffer, width: meta?.width ?? 0, height: meta?.height ?? 0 };
         imageFiles.push({ name: `ppt/media/${entry.partName}`, data: entry.data, ext });
         imageExts.add(ext);
         imageByMedia.set(shape.mediaId, entry);
+        // 同一张图可能被多页引用，尺寸挂在 first-seen 上就够
       }
-      rels.set(shape.mediaId, `rId${nextRid++}`);
+      // 顺带把图片像素尺寸带上，供 fitBox 算比例（entry 是 first-seen 的，同一张图只有一份）
+      rels.set(shape.mediaId, {
+        rId: `rId${nextRid++}`,
+        size: { width: entry.width ?? 0, height: entry.height ?? 0 },
+      });
     }
     pageImageRels.push(rels);
   });
@@ -383,7 +414,7 @@ export function buildPptx(deck, options = {}) {
 <Relationships xmlns="${NS_PKG_REL}">
   <Relationship Id="rId1" Type="${NS_R}/slideLayout" Target="${SLIDE_LAYOUT_TARGET}"/>
   ${[...imageRels.entries()]
-    .map(([mediaId, rid]) => `<Relationship Id="${rid}" Type="${NS_R}/image" Target="../media/${imageByMedia.get(mediaId).partName}"/>`)
+    .map(([mediaId, rel]) => `<Relationship Id="${rel.rId}" Type="${NS_R}/image" Target="../media/${imageByMedia.get(mediaId).partName}"/>`)
     .join('')}
 </Relationships>`,
     );

@@ -117,7 +117,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.17.2',
+          version: '1.18.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -247,7 +247,13 @@ export function createApp(options = {}) {
         } catch {
           return json(res, 422, { ok: false, error: '图片数据不是合法 base64' });
         }
-        const saved = media.save({ data, mime, name: String(body.name ?? '') });
+        const saved = media.save({
+          data,
+          mime,
+          name: String(body.name ?? ''),
+          width: Number(body.width) || 0,
+          height: Number(body.height) || 0,
+        });
         if (!saved.ok) return json(res, 422, saved);
         return json(res, 200, { ok: true, item: saved.item, url: `/api/media/${saved.item.id}` });
       }

@@ -601,3 +601,53 @@ test('有 ## 标题时 sidebar 能分栏，没有时退回单栏（N2 的机制�
 示例公司 2020-2023`;
   assert.equal(sidebarBody(bare, getDocxTemplate('sidebar')).ok, false);
 });
+
+// —— v1.18.0 图片保持比例 ——
+test('fitBox：按 contain 缩放并居中，不拉伸', async () => {
+  const { fitBox } = await import('../src/export/pptx.js');
+  const frame = { x: 100, y: 100, cx: 400, cy: 400 };
+
+  // 宽图进方框：宽度占满，上下留白
+  assert.deepEqual(fitBox(frame, { width: 400, height: 200 }), { x: 100, y: 200, cx: 400, cy: 200 });
+  // 高图进方框：高度占满，左右留白
+  assert.deepEqual(fitBox(frame, { width: 200, height: 400 }), { x: 200, y: 100, cx: 200, cy: 400 });
+  // 正方形原图进正方形框：正好填满
+  assert.deepEqual(fitBox(frame, { width: 400, height: 400 }), { x: 100, y: 100, cx: 400, cy: 400 });
+  // 没尺寸信息时退回原框（等价于老行为，至少不会算错）
+  assert.deepEqual(fitBox(frame, null), frame);
+  assert.deepEqual(fitBox(frame, { width: 0, height: 0 }), frame);
+});
+
+test('PPTX 里图片的宽高比和原图一致（不变形）', async () => {
+  const { createMediaStore } = await import('../src/media.js');
+  const { normalizeDeck } = await import('../src/deck/outline.js');
+  const fs = await import('node:fs');
+  const dir = 'tmp/test-image-ratio';
+  fs.rmSync(dir, { recursive: true, force: true });
+  const media = createMediaStore(dir);
+  // 2:1 的图
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
+  const saved = media.save({ data: png, mime: 'image/png', name: 'wide.png', width: 400, height: 200 });
+
+  const deck = normalizeDeck({
+    title: 't',
+    pages: [
+      {
+        type: 'content',
+        layout: 'image-right',
+        layoutMode: 'manual',
+        title: '图',
+        bullets: ['a'],
+        image: { mediaId: saved.item.id, alt: '' },
+      },
+    ],
+  });
+  const files = readZipEntries(buildPptx(deck, { media }));
+  const slide = files.get('ppt/slides/slide1.xml').toString('utf8');
+  const pic = slide.slice(slide.indexOf('<p:pic>'));
+  const m = pic.match(/<a:off x="(\d+)" y="(\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/);
+  assert.ok(m, '图片要有 xfrm');
+  const ratio = Number(m[3]) / Number(m[4]);
+  assert.ok(Math.abs(ratio - 2) < 0.01, `宽高比应为 2，实际 ${ratio.toFixed(3)}`);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

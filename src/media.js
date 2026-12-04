@@ -34,7 +34,7 @@ export function createMediaStore(dir) {
      * @param {{data: Buffer, mime: string, name?: string}} input
      * @returns {{ok: true, item: object} | {ok: false, error: string}}
      */
-    save({ data, mime, name = '' }) {
+    save({ data, mime, name = '', width = 0, height = 0 }) {
       const ext = extOf(mime);
       if (!ext) return { ok: false, error: `不支持的图片格式：${mime || '未知'}` };
       if (!data?.length) return { ok: false, error: '图片是空的' };
@@ -49,6 +49,10 @@ export function createMediaStore(dir) {
         mime,
         bytes: data.length,
         name: String(name || '').slice(0, 120),
+        // 像素尺寸：导出时要按它算比例，否则图片会被拉伸变形。
+        // 上传方（浏览器）本来就知道，顺手带上，省得服务端解析图片头。
+        width: Number(width) || 0,
+        height: Number(height) || 0,
         created_at: new Date().toISOString(),
       };
       writeFileSync(pathOf(id, ext), data);

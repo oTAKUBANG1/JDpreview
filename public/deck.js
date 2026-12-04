@@ -118,12 +118,12 @@ function pickImageForPage(pageId) {
     if (!file) return;
     try {
       setStatus('正在压缩并上传图片…');
-      const { dataUrl, mime } = await compressImage(file);
+      const { dataUrl, mime, width, height } = await compressImage(file);
       const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
       const res = await fetch('/api/media', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mime, data: base64, name: file.name }),
+        body: JSON.stringify({ mime, data: base64, name: file.name, width, height }),
       });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || '上传失败');
