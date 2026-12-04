@@ -90,3 +90,20 @@ test('findCompetencies 用强别名，不会被「协作」这种宽词带跑', 
   const parsed = analyze({ jd_text: jd, resume_text: REAL_RESUME });
   assert.equal(parsed.ok, true);
 });
+
+// —— v1.17.1：别名降级，修 JD 侧误匹配 ——
+test('「问题解决能力」这种软技能描述不该命中「网络排障」', () => {
+  // 真实数据跑出来的问题：产品经理 JD 的工作要求里写着「具备较好的问题解决能力」，
+  // 结果被判成「网络排障」这个技术能力，一份 PM 的 JD 里冒出了网络排障项。
+  const pmLine = '具备较好的问题解决能力、注重细节、能够同时处理多项任务';
+  assert.equal(mentionsCompetency(pmLine, '网络排障'), false);
+  assert.deepEqual(findCompetencies(pmLine).map((c) => c.name), []);
+});
+
+test('但真的在讲网络/设备时，「问题分析」仍然算排障', () => {
+  // 降级不是删掉：真实简历里「对失败用例进行分析」确实指排障，
+  // 只要同一处出现网络/故障/设备这类语境词就该认。
+  const netLine = '对失败用例进行分析，针对技术问题进行复盘，负责设备故障处理';
+  assert.equal(mentionsCompetency(netLine, '网络排障'), true);
+  assert.ok(findCompetencies(netLine).some((c) => c.name === '网络排障'));
+});

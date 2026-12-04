@@ -115,12 +115,18 @@ export function analyze(input, deps = {}) {
   const mustMissing = (rewrite_json.missing_items ?? []).filter((m) => m.priority === 'must');
   const score = gate_json.score;
 
-  // 结论优先级：硬门槛不满足 > 事实问题 > 能力缺口/校验未过 > 可投
+  // 结论优先级：硬门槛不满足 > 事实问题 > 必须项一个都没有 > 能力缺口/校验未过 > 可投
   const hasMust = (jd_json.core_competencies ?? []).some((c) => c.level === 'must');
+  const mustTotal = (jd_json.core_competencies ?? []).filter((c) => c.level === 'must').length;
+  // 「必须项全缺」和「缺几条」是两回事：前者意味着跨行投递，说「补充后投递」是虚假的希望。
+  // 这条是 2026-12-05 用真实数据（产品经理 JD × 网络工程师简历）跑出来的：
+  // 覆盖率 0、3 个必须项全为「完全无相关经历」，结论却还是「建议补充后投递」。
+  const allMustMissing = mustTotal >= 2 && mustMissing.length >= mustTotal;
   let conclusion = '可投递';
   if (!jd_json.core_competencies.length || !hasMust) conclusion = '建议补充后投递';
   else if (hardGate.failed) conclusion = '不建议投递';
   else if (score.fact_consistency < 100) conclusion = '不建议投递';
+  else if (allMustMissing) conclusion = '不建议投递';
   else if (mustMissing.length || gate_json.verdict !== 'PASS') conclusion = '建议补充后投递';
 
   return {
