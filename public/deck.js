@@ -1,6 +1,7 @@
 // PPT 工作流的页面脚本：材料 → 大纲（可编辑）→ 页面预览 → 质检 → PPTX。
 // 和简历工作流共享导航与存储层，但引擎完全不共享（不读 resume_versions，简历也不读 decks）。
 
+import { mediaStillReferenced, fitSize, outputMime } from '/media-utils.js';
 import { fileToText } from './importers.js';
 import { applyRuntime } from './runtime.js';
 
@@ -93,20 +94,13 @@ const IMAGE_MAX_PHOTO_SIDE = 1600;
 async function compressImage(file) {
   const isPhoto = file.type === 'image/jpeg';
   const bmp = await createImageBitmap(file);
-  let { width, height } = bmp;
-  if (isPhoto) {
-    const longest = Math.max(width, height);
-    if (longest > IMAGE_MAX_PHOTO_SIDE) {
-      const k = IMAGE_MAX_PHOTO_SIDE / longest;
-      width = Math.round(width * k);
-      height = Math.round(height * k);
-    }
-  }
+  const { width, height } = fitSize(bmp.width, bmp.height, { isPhoto, maxSide: IMAGE_MAX_PHOTO_SIDE });
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   canvas.getContext('2d').drawImage(bmp, 0, 0, width, height);
-  const mime = isPhoto ? 'image/jpeg' : 'image/png';
+  // WebP 一律转 PNG：老 Office / WPS 对 WebP 支持不稳，转成 PNG 彻底回避
+  const mime = outputMime(isPhoto);
   const dataUrl = canvas.toDataURL(mime, isPhoto ? 0.85 : undefined);
   return { dataUrl, mime, width, height };
 }
@@ -153,8 +147,16 @@ function pickImageForPage(pageId) {
 function dropImageFromPage(pageId) {
   if (!deck) return;
   const page = deck.pages.find((p) => p.id === pageId);
-  if (!page) return;
+  if (!page?.image?.mediaId) return;
+  const mediaId = page.image.mediaId;
   page.image = null;
+  // 用户点「移除」的预期就是这张图别留着了，所以这里顺手删文件 ——
+  // 但只在确实没别的页在用时删。留个「清理」按钮等于把负担丢回给用户。
+  if (!mediaStillReferenced(deck, mediaId)) {
+    fetch(`/api/media/${mediaId}`, { method: 'DELETE' }).catch(() => {
+      /* 删不掉不影响界面；「一键清除」还能兜底 */
+    });
+  }
   renderAll();
 }
 

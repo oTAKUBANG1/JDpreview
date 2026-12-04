@@ -449,10 +449,17 @@ async function importFile(field, source) {
 
   setImportStatus(field, '正在解析文件…', 'working');
   try {
-    const result = await fileToText(file, (pct, status) => {
-      if (pct != null) setImportStatus(field, `识别中 ${pct}%`, 'working');
-      else if (status) setImportStatus(field, '正在准备识别引擎…', 'working');
-    });
+    // structured: true —— 保留 Word 的标题层级（## 工作经历 这种）。
+    // 简历解析不按标题分节（profile.js 里没有分节逻辑），加 ## 不影响分析结果，
+    // 但能让「导入 → 导出」这一圈不丢结构（导出层认 ## 就是 Heading1）。
+    const result = await fileToText(
+      file,
+      (pct, status) => {
+        if (pct != null) setImportStatus(field, `识别中 ${pct}%`, 'working');
+        else if (status) setImportStatus(field, '正在准备识别引擎…', 'working');
+      },
+      { structured: true },
+    );
     box.value = result.text;
     saveDraft(field);
     const hint = result.kind === '图片 OCR' ? '（OCR 结果请先核对再分析）' : '';
