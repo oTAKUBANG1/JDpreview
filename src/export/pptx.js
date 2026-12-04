@@ -167,8 +167,33 @@ function tableXml(shape, id, colors) {
   </p:graphicFrame>`;
 }
 
+/**
+ * 图片：p:pic + a:blip。blip 的 r:embed 要指向 slide rels 里的一张图。
+ * relId 由 buildPptx 统一分配（它才知道整份 deck 有几张图）。
+ */
+function pictureXml(shape, id, relId) {
+  const { box } = shape;
+  const alt = esc(shape.alt || '图片');
+  return `<p:pic>
+    <p:nvPicPr>
+      <p:cNvPr id="${id}" name="Picture ${id}" descr="${alt}"/>
+      <p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>
+      <p:nvPr/>
+    </p:nvPicPr>
+    <p:blipFill>
+      <a:blip r:embed="${relId}"/>
+      <a:stretch><a:fillRect/></a:stretch>
+    </p:blipFill>
+    <p:spPr>
+      <a:xfrm><a:off x="${Math.round(box.x)}" y="${Math.round(box.y)}"/><a:ext cx="${Math.round(box.cx)}" cy="${Math.round(box.cy)}"/></a:xfrm>
+      <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+    </p:spPr>
+  </p:pic>`;
+}
+
 /** 一个 shape 的 XML。id 从 2 开始（1 是 spTree 自己） */
-function shapeXml(shape, id, colors) {
+function shapeXml(shape, id, colors, imageRels) {
+  if (shape.kind === 'image') return pictureXml(shape, id, imageRels?.get(shape.mediaId) ?? 'rId1');
   if (shape.kind === 'table') return tableXml(shape, id, colors);
   const { box } = shape;
   const frame = `<a:xfrm><a:off x="${Math.round(box.x)}" y="${Math.round(box.y)}"/><a:ext cx="${Math.round(box.cx)}" cy="${Math.round(box.cy)}"/></a:xfrm>`;
@@ -225,10 +250,13 @@ function pageNumber(n, total, colors, size) {
  * @param {object} ctx  { size, colors, template, bar, subtitle }
  * @param {object} info { index, total }
  */
-export function slideXml(page, ctx, info = {}) {
-  const { size, colors, bar } = ctx;
-  const rendered = renderPage(page, ctx);
-  const shapes = rendered.shapes.map((s, i) => shapeXml(s, i + 2, colors)).join('\n');
+export function slideXml(page, ctx, info = {}, renderedOverride = null) {
+  const { size, colors, bar, imageRels } = ctx;
+  const rendered = renderedOverride ?? renderPage(page, ctx);
+  // 没拿到 relId 的图片（文件丢了 / 没传 media）整张跳过。
+  // 不跳的话 r:embed 会兜底成 rId1（那是 layout 的关系），生成一个指向 layout 的图片引用。
+  const usable = rendered.shapes.filter((s) => s.kind !== 'image' || imageRels?.get(s.mediaId));
+  const shapes = usable.map((s, i) => shapeXml(s, i + 2, colors, imageRels)).join('\n');
 
   // 封面/章节/结尾不加页码：那几页本来就只有一个标题，加编号反而碎
   const showNo = !['cover', 'section', 'end'].includes(page.type) && info.total > 1;
@@ -268,7 +296,8 @@ function applyTheme(themeXml, template) {
   return out;
 }
 
-export function buildPptx(deck) {
+export function buildPptx(deck, options = {}) {
+  const media = options.media ?? null;
   const pages = flattenPages(deck);
   if (!pages.length) throw new Error('大纲里没有页面，无法导出 PPTX');
   const size = SLIDE_SIZE[deck.aspect] ?? SLIDE_SIZE['16:9'];
@@ -313,23 +342,63 @@ export function buildPptx(deck) {
   const colors = palette(template);
   const bar = BARS[template] ?? null;
   const ctx = { size, colors, template, bar, subtitle };
+
+  // 先统一渲染一遍：既拿到图片清单（要分配 part 和 rels），也避免后面重复渲染
+  const renderedPages = pages.map((page) => renderPage(page, ctx));
+  const imageFiles = [];            // { name, data, ext }
+  const imageExts = new Set();      // contentTypes 要为每种扩展名声明一次
+  const imageByMedia = new Map();   // mediaId → { partName, ext }（同一张图只存一份）
+  const pageImageRels = [];         // 每页 Map(mediaId → rId)
+
+  renderedPages.forEach((rendered) => {
+    const rels = new Map();
+    let nextRid = 2; // rId1 固定给 slideLayout
+    for (const shape of rendered.shapes) {
+      if (shape.kind !== 'image' || !shape.mediaId || !media) continue;
+      let entry = imageByMedia.get(shape.mediaId);
+      if (!entry) {
+        const found = media.read(shape.mediaId);
+        if (!found) continue; // 图丢了就当这页没图，不让导出失败
+        const ext = found.mime === 'image/png' ? 'png' : found.mime === 'image/jpeg' ? 'jpg' : 'webp';
+        entry = { partName: `image${imageFiles.length + 1}.${ext}`, ext, data: found.buffer };
+        imageFiles.push({ name: `ppt/media/${entry.partName}`, data: entry.data, ext });
+        imageExts.add(ext);
+        imageByMedia.set(shape.mediaId, entry);
+      }
+      rels.set(shape.mediaId, `rId${nextRid++}`);
+    }
+    pageImageRels.push(rels);
+  });
+
   pages.forEach((page, i) => {
     const n = i + 1;
+    const imageRels = pageImageRels[i];
     set(
       `ppt/slides/slide${n}.xml`,
-      slideXml(page, ctx, { index: i, total: pages.length }),
+      slideXml(page, { ...ctx, imageRels }, { index: i, total: pages.length }, renderedPages[i]),
     );
     set(
       `ppt/slides/_rels/slide${n}.xml.rels`,
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="${NS_PKG_REL}">
   <Relationship Id="rId1" Type="${NS_R}/slideLayout" Target="${SLIDE_LAYOUT_TARGET}"/>
+  ${[...imageRels.entries()]
+    .map(([mediaId, rid]) => `<Relationship Id="${rid}" Type="${NS_R}/image" Target="../media/${imageByMedia.get(mediaId).partName}"/>`)
+    .join('')}
 </Relationships>`,
     );
   });
 
+  // 图片文件本体
+  for (const f of imageFiles) set(f.name, f.data);
+
   // 4. contentTypes：补 slide 声明
   let ct = get('[Content_Types].xml');
+  // 图片按扩展名声明（Default），每种一次
+  const imageDefaults = [...imageExts]
+    .map((ext) => `<Default Extension="${ext}" ContentType="image/${ext === 'jpg' ? 'jpeg' : ext}"/>`)
+    .join('');
+  if (imageDefaults) ct = ct.replace('</Types>', `${imageDefaults}</Types>`);
   const overrides = pages
     .map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${MIME.slide}"/>`)
     .join('');

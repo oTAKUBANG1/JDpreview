@@ -326,6 +326,14 @@ export function normalizeDeck(raw = {}) {
           widths: (Array.isArray(tableRaw.widths) ? tableRaw.widths : []).map((w) => Number(w) || 1).slice(0, 6),
         }
       : null;
+    // 图片：只存 mediaId，不存路径（路径是存储层的事，结构里不该出现）
+    const imageRaw = page?.image && typeof page.image === 'object' ? page.image : null;
+    const image = imageRaw
+      ? {
+          mediaId: String(imageRaw.mediaId ?? '').replace(/[^a-f0-9]/gi, '').slice(0, 32),
+          alt: plain(imageRaw.alt, 120),
+        }
+      : null;
     const quoteRaw = page?.quote && typeof page.quote === 'object' ? page.quote : null;
     const quote = quoteRaw
       ? { text: safeLine(quoteRaw.text ?? '', 120), source: safeLine(quoteRaw.source ?? '', 40) }
@@ -343,6 +351,7 @@ export function normalizeDeck(raw = {}) {
       steps,
       columns,
       table,
+      image,
       quote,
       imageAlt: safeLine(page?.imageAlt ?? '', 60),
       source_lines: Array.isArray(page?.source_lines) ? page.source_lines.slice(0, 20) : [],

@@ -41,9 +41,21 @@ export default function imageRight(page, ctx) {
     );
   }
 
-  // 图位：浅底 + 描边，里面写一句提示，用户一看就知道这里该放图
+  // 图位：有真图就放图，没有就还是占位框
   const frameH = Math.min(bodyCy, Math.round(left.cx * 0.62));
   const frameY = bodyY + Math.round((bodyCy - frameH) / 2);
+  const imageId = String(page.image?.mediaId ?? '').trim();
+  if (imageId) {
+    shapes.push({
+      kind: 'image',
+      name: 'Image',
+      box: { x: right.x, y: frameY, cx: right.cx, cy: frameH },
+      mediaId: imageId,
+      alt: String(page.image?.alt ?? page.imageAlt ?? '').trim(),
+    });
+    return { bg: colors.bg, shapes };
+  }
+
   shapes.push({
     kind: 'rect',
     name: 'Image Placeholder',

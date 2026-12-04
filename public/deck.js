@@ -82,6 +82,82 @@ async function generate() {
   }
 }
 
+// —— 页内配图 ——
+// 压缩在浏览器里做：原图动辄几 MB，传上去再压既慢又占带宽，而且 Node 侧零依赖没有图像库。
+// 策略按类型分（不是统一压 1600px）：
+//   JPEG 多半是照片 → 最长边压到 1600
+//   PNG/WEBP 多半是截图或图表 → 保原尺寸，只统一转成 PNG
+// 统一压 1600 会把截图里的字压糊，而 PPT 里的配图恰恰多是截图。
+const IMAGE_MAX_PHOTO_SIDE = 1600;
+
+async function compressImage(file) {
+  const isPhoto = file.type === 'image/jpeg';
+  const bmp = await createImageBitmap(file);
+  let { width, height } = bmp;
+  if (isPhoto) {
+    const longest = Math.max(width, height);
+    if (longest > IMAGE_MAX_PHOTO_SIDE) {
+      const k = IMAGE_MAX_PHOTO_SIDE / longest;
+      width = Math.round(width * k);
+      height = Math.round(height * k);
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d').drawImage(bmp, 0, 0, width, height);
+  const mime = isPhoto ? 'image/jpeg' : 'image/png';
+  const dataUrl = canvas.toDataURL(mime, isPhoto ? 0.85 : undefined);
+  return { dataUrl, mime, width, height };
+}
+
+function pickImageForPage(pageId) {
+  if (!deck) return;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/png,image/jpeg,image/webp';
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      setStatus('正在压缩并上传图片…');
+      const { dataUrl, mime } = await compressImage(file);
+      const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      const res = await fetch('/api/media', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mime, data: base64, name: file.name }),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || '上传失败');
+
+      const page = deck.pages.find((p) => p.id === pageId);
+      if (!page) throw new Error('页面不存在');
+      page.image = { mediaId: data.item.id, alt: file.name };
+
+      // 配了图但版式不是「左文右图」，这页根本不会显示图 —— 直接切过去，比让用户自己找下拉好
+      const resolved = page.layoutMode === 'manual' && page.layout ? page.layout : 'auto';
+      if (resolved !== 'image-right') {
+        page.layoutMode = 'manual';
+        page.layout = 'image-right';
+      }
+      renderAll();
+      setStatus('图片已加到这一页（版式已切到「左文右图」）');
+    } catch (err) {
+      showError('配图失败：' + (err.message || '未知错误'));
+    }
+  });
+  input.click();
+}
+
+function dropImageFromPage(pageId) {
+  if (!deck) return;
+  const page = deck.pages.find((p) => p.id === pageId);
+  if (!page) return;
+  page.image = null;
+  renderAll();
+}
+
 function renderAll() {
   if (!deck) return;
   $('#deckEditor').hidden = false;
@@ -151,6 +227,15 @@ function renderOutline() {
             ([v, label]) =>
               `<option value="${v}"${(page.layoutMode === 'manual' ? page.layout : 'auto') === v ? ' selected' : ''}>${label}</option>`,
           ).join('')}</select>`}
+          ${
+            NO_BULLET_TYPES.has(page.type)
+              ? ''
+              : `<span class="deck-figure">
+                  ${page.image?.mediaId ? `<img class="deck-figure-thumb" src="/api/media/${esc(page.image.mediaId)}" alt="" title="这一页的配图" />` : ''}
+                  <button class="ghost small" data-act="pick-image" data-page="${esc(page.id)}">${page.image?.mediaId ? '换图' : '插图'}</button>
+                  ${page.image?.mediaId ? `<button class="ghost small danger" data-act="drop-image" data-page="${esc(page.id)}">×</button>` : ''}
+                </span>`
+          }
           <input class="deck-input page-title" data-field="page-title" data-page="${esc(page.id)}"
                  value="${esc(page.title)}" placeholder="${page.type === 'end' ? '结尾页文字（可留空）' : '这一页的标题'}" aria-label="页标题" />
           <span class="deck-actions">
@@ -259,6 +344,11 @@ function shapeHtml(shape, scale) {
   const box =
     `left:${Math.round(b.x * scale)}px;top:${Math.round(b.y * scale)}px;` +
     `width:${Math.round(b.cx * scale)}px;height:${Math.round(b.cy * scale)}px;`;
+
+  if (shape.kind === 'image') {
+    // 图片按框铺满；object-fit 让比例不变形（和 PPT 里的 stretch 不完全一样，但预览够用）
+    return `<img class="pv-img" src="${esc(shape.src ?? '')}" alt="${esc(shape.alt ?? '')}" style="${box}object-fit:contain;" />`;
+  }
 
   if (shape.kind === 'rect') {
     const line = shape.line
@@ -645,6 +735,8 @@ $('#deckOutline').addEventListener('click', (e) => {
   if (!btn || !deck) return;
   const { act } = btn.dataset;
   if (act === 'add-page') return addPage(btn.dataset.sec);
+  if (act === 'pick-image') return pickImageForPage(btn.dataset.page);
+  if (act === 'drop-image') return dropImageFromPage(btn.dataset.page);
   if (act === 'del-page') return delPage(btn.dataset.page);
   if (act === 'del-section') return delSection(btn.dataset.sec);
   if (act === 'add-bullet') return addBullet(btn.dataset.page);

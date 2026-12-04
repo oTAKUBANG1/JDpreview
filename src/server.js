@@ -16,6 +16,7 @@ import { palette, SLIDE_SIZE } from './deck/design/tokens.js';
 import { buildDiff, attributeRemovals } from './engine/diff.js';
 import { fetchPage } from './fetcher.js';
 import { openStore } from './store.js';
+import { createMediaStore, MAX_BYTES, ALLOWED_MIME } from './media.js';
 import { recommendJobs } from './recommend.js';
 import { buildProfile } from './engine/profile.js';
 import { previewJd } from './preview.js';
@@ -106,6 +107,9 @@ async function serveStatic(res, urlPath) {
 
 export function createApp(options = {}) {
   const store = options.store ?? openStore();
+  // 图片走独立目录：它不是「记录」，是文件；和 sqlite 放一起备份/迁移都别扭
+  const mediaDir = options.mediaDir ?? process.env.JD_MEDIA ?? 'data/media';
+  const media = options.media ?? createMediaStore(mediaDir);
   const bindHost = options.host ?? DEFAULT_HOST;
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -113,7 +117,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.15.0',
+          version: '1.16.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -229,10 +233,53 @@ export function createApp(options = {}) {
         return attachment(res, buf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
       }
 
+      // —— 图片（本地媒体）——
+      // 上传走 JSON base64：前端已经压过一轮，体积可控；省掉 multipart 解析器
+      if (req.method === 'POST' && url.pathname === '/api/media') {
+        const body = await readBody(req, { limit: MAX_BYTES * 2 });
+        const mime = String(body.mime ?? '');
+        const base64 = String(body.data ?? '');
+        if (!ALLOWED_MIME[mime]) return json(res, 422, { ok: false, error: `不支持的图片格式：${mime || '未知'}` });
+        if (!base64) return json(res, 422, { ok: false, error: '没有图片数据' });
+        let data;
+        try {
+          data = Buffer.from(base64, 'base64');
+        } catch {
+          return json(res, 422, { ok: false, error: '图片数据不是合法 base64' });
+        }
+        const saved = media.save({ data, mime, name: String(body.name ?? '') });
+        if (!saved.ok) return json(res, 422, saved);
+        return json(res, 200, { ok: true, item: saved.item, url: `/api/media/${saved.item.id}` });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/media') {
+        const items = media.list().map((m) => ({ ...m, url: `/api/media/${m.id}` }));
+        return json(res, 200, { ok: true, items, total: items.length, bytes: media.totalBytes() });
+      }
+      const mediaMatch = url.pathname.match(/^\/api\/media\/([a-f0-9]{8,32})$/);
+      if (mediaMatch) {
+        const id = mediaMatch[1];
+        if (req.method === 'DELETE') {
+          return json(res, 200, { ok: true, removed: media.remove(id) });
+        }
+        if (req.method === 'GET') {
+          const found = media.read(id);
+          if (!found) return json(res, 404, { ok: false, error: '图片不存在' });
+          res.writeHead(200, {
+            'content-type': found.mime,
+            'content-length': found.buffer.length,
+            // 图片 id 是内容地址，可以长缓存
+            'cache-control': 'private, max-age=86400',
+          });
+          return res.end(found.buffer);
+        }
+      }
+
       // —— 清空本机数据（D7）——
       // 界面上写着「数据都存在本机」，那就得给一个真正删掉的入口。
       if (req.method === 'DELETE' && url.pathname === '/api/data') {
         const cleared = store.clearAll();
+        // 图片是另一类用户数据，漏掉它就会出现「用户以为清干净了、图还在盘上」
+        cleared.media = media.clearAll();
         return json(res, 200, { ok: true, cleared });
       }
 
@@ -360,7 +407,11 @@ export function createApp(options = {}) {
         const ctx = { size, colors, template: deck.template, subtitle: deck.subtitle || '' };
         const pages = flattenPages(deck).map((page, i) => {
           const out = renderPage(page, ctx);
-          return { index: i, id: page.id, type: page.type, layout: out.layout, bg: out.bg, shapes: out.shapes };
+          // 图片在结构里只有 mediaId，前端要的是能直接放进 <img src> 的地址
+          const shapes = out.shapes.map((shape) =>
+            shape.kind === 'image' && shape.mediaId ? { ...shape, src: `/api/media/${shape.mediaId}` } : shape,
+          );
+          return { index: i, id: page.id, type: page.type, layout: out.layout, bg: out.bg, shapes };
         });
         return json(res, 200, { ok: true, size, pages, total: pages.length });
       }
@@ -379,7 +430,7 @@ export function createApp(options = {}) {
         const body = await readBody(req);
         const deck = normalizeDeck(body.outline ?? {});
         if (!deck.total_pages) return json(res, 422, { ok: false, error: '大纲里还没有页面，导不出' });
-        const buf = buildPptx(deck);
+        const buf = buildPptx(deck, { media });
         const name = `${(deck.title || '演示').replace(/[\\/:*?"<>|]/g, '_')}.pptx`;
         return attachment(res, buf, name, PPTX_MIME);
       }
@@ -390,7 +441,7 @@ export function createApp(options = {}) {
         if (!row) return json(res, 404, { ok: false, error: '演示不存在' });
         if (req.method === 'GET' && deckMatch[2]) {
           const deck = normalizeDeck(row.outline ?? {});
-          const buf = buildPptx(deck);
+          const buf = buildPptx(deck, { media });
           const name = `${(deck.title || '演示').replace(/[\\/:*?"<>|]/g, '_')}.pptx`;
           return attachment(res, buf, name, PPTX_MIME);
         }

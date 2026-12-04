@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { inflateRawSync } from 'node:zlib';
 import { buildDocx, estimateDocxPages, splitIntoSections, sidebarBody, getDocxTemplate } from '../src/export/docx.js';
+import { buildPptx } from '../src/export/pptx.js';
 import { openStore } from '../src/store.js';
 import { createApp } from '../src/server.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
@@ -456,4 +457,124 @@ test('sidebar 模板：导出文件里有表格、无边框、两列宽度正确
   assert.equal(grid.length, 2);
   const usable = 11906 - 1000 - 1000;
   assert.ok(Math.abs(grid[0] + grid[1] - usable) <= 2, `两列合计 ${grid[0] + grid[1]} 应约等于 ${usable}`);
+});
+
+// —— v1.16.0 图片：media 存储 + PPTX 嵌入 ——
+test('media 存储：保存 / 读取 / 列表 / 删除闭环', async () => {
+  const { createMediaStore } = await import('../src/media.js');
+  const dir = 'tmp/test-media-store';
+  const fs = await import('node:fs');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const m = createMediaStore(dir);
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
+  const saved = m.save({ data: png, mime: 'image/png', name: 'a.png' });
+  assert.equal(saved.ok, true);
+  assert.equal(m.read(saved.item.id).bytes, png.length);
+  assert.equal(m.list().length, 1);
+  assert.equal(m.remove(saved.item.id), true);
+  assert.equal(m.list().length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('media 存储：拒绝不支持的格式和超大文件', async () => {
+  const { createMediaStore, MAX_BYTES } = await import('../src/media.js');
+  const fs = await import('node:fs');
+  const dir = 'tmp/test-media-reject';
+  fs.rmSync(dir, { recursive: true, force: true });
+  const m = createMediaStore(dir);
+  assert.equal(m.save({ data: Buffer.from('x'), mime: 'image/gif' }).ok, false, 'GIF 不收');
+  assert.equal(m.save({ data: Buffer.from('x'), mime: 'image/svg+xml' }).ok, false, 'SVG 不收');
+  assert.equal(m.save({ data: Buffer.alloc(MAX_BYTES + 1), mime: 'image/png' }).ok, false, '超大要拒');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('PPTX 嵌入图片：p:pic + a:blip + media part + contentTypes', async () => {
+  const { createMediaStore } = await import('../src/media.js');
+  const { normalizeDeck } = await import('../src/deck/outline.js');
+  const fs = await import('node:fs');
+  const dir = 'tmp/test-media-pptx';
+  fs.rmSync(dir, { recursive: true, force: true });
+  const media = createMediaStore(dir);
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
+  const saved = media.save({ data: png, mime: 'image/png', name: 'x.png' });
+
+  const deck = normalizeDeck({
+    title: '图',
+    pages: [
+      {
+        type: 'content',
+        layout: 'image-right',
+        layoutMode: 'manual',
+        title: '带图页',
+        bullets: ['a'],
+        image: { mediaId: saved.item.id, alt: '示意图' },
+      },
+    ],
+  });
+  const files = readZipEntries(buildPptx(deck, { media }));
+  const slide = files.get('ppt/slides/slide1.xml').toString('utf8');
+  const rels = files.get('ppt/slides/_rels/slide1.xml.rels').toString('utf8');
+  const ct = files.get('[Content_Types].xml').toString('utf8');
+
+  assert.match(slide, /<p:pic>/, '要有 p:pic');
+  assert.match(slide, /<a:blip r:embed="rId\d+"\/>/, 'blip 要指向关系 id');
+  assert.match(rels, /relationships\/image/, 'slide rels 要有图片关系');
+  assert.ok([...files.keys()].some((k) => k.startsWith('ppt/media/')), '要有 media part');
+  assert.match(ct, /<Default Extension="png" ContentType="image\/png"\/>/, 'contentTypes 要声明 png');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('PPTX 嵌入图片：图片丢了不报错，只是这页没图', async () => {
+  const { createMediaStore } = await import('../src/media.js');
+  const { normalizeDeck } = await import('../src/deck/outline.js');
+  const fs = await import('node:fs');
+  const dir = 'tmp/test-media-missing';
+  fs.rmSync(dir, { recursive: true, force: true });
+  const media = createMediaStore(dir);
+  const deck = normalizeDeck({
+    title: '图',
+    pages: [
+      {
+        type: 'content',
+        layout: 'image-right',
+        layoutMode: 'manual',
+        title: '缺图页',
+        bullets: ['a'],
+        image: { mediaId: 'deadbeefdeadbeef', alt: '' },
+      },
+    ],
+  });
+  const files = readZipEntries(buildPptx(deck, { media }));
+  const slide = files.get('ppt/slides/slide1.xml').toString('utf8');
+  assert.equal(slide.includes('<p:pic>'), false, '图没了就不该有 p:pic');
+  assert.equal([...files.keys()].some((k) => k.startsWith('ppt/media/')), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('清除本机数据要把图片一起清掉', async () => {
+  const { createApp } = await import('../src/server.js');
+  const { openStore } = await import('../src/store.js');
+  const { createMediaStore } = await import('../src/media.js');
+  const { once } = await import('node:events');
+  const fs = await import('node:fs');
+  const dir = 'tmp/test-media-clear';
+  fs.rmSync(dir, { recursive: true, force: true });
+  const media = createMediaStore(dir);
+  media.save({ data: Buffer.from('89504e470d0a1a0a', 'hex'), mime: 'image/png', name: 'a.png' });
+
+  const app = createApp({ store: openStore(':memory:'), media });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  const base = `http://127.0.0.1:${app.address().port}`;
+  try {
+    assert.equal(media.list().length, 1);
+    const res = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.cleared.media, 1, '要报告清了几张图');
+    assert.equal(media.list().length, 0, '图片必须真的没了');
+  } finally {
+    app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
