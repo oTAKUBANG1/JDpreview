@@ -578,3 +578,26 @@ test('清除本机数据要把图片一起清掉', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// —— v1.17.0 N1+N2：导入保留标题 → sidebar 能分栏 ——
+test('有 ## 标题时 sidebar 能分栏，没有时退回单栏（N2 的机制）', () => {
+  const withHeadings = `示例姓名
+## 教育背景
+示例大学 2016-2020
+## 工作经历
+示例公司 2020-2023
+- 一条`;
+  const sb = sidebarBody(withHeadings, getDocxTemplate('sidebar'));
+  assert.equal(sb.ok, true, '有标题就该能分栏');
+
+  const left = sb.body.split('<w:tc>')[1];
+  assert.ok(left.includes('教育背景'), '教育要进左栏');
+  assert.equal(left.includes('工作经历'), false, '工作经历不能漏进左栏');
+
+  // 没有标题 → 分不出左右 → 退回单栏。这正是 N2 的现象，
+  // v1.17 从根上解决：导入时保留 ## 标题（方案 A）。
+  const bare = `示例姓名
+示例大学 2016-2020
+示例公司 2020-2023`;
+  assert.equal(sidebarBody(bare, getDocxTemplate('sidebar')).ok, false);
+});
