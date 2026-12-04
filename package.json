@@ -1,6 +1,6 @@
 {
   "name": "jdpreview",
-  "version": "1.17.1",
+  "version": "1.17.2",
   "private": true,
   "type": "module",
   "description": "求职材料工作台：简历 × JD 对齐 + PPT 大纲/页面/PPTX（离线规则版）",

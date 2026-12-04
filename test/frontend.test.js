@@ -75,15 +75,17 @@ test('移除配图：只有没有任何页再引用时才删文件', async () =>
   assert.equal(mediaStillReferenced({ pages: [] }, 'aaa'), false);
 });
 
-test('上传压缩：JPEG 压 1600，PNG/WebP 保尺寸并转 PNG', async () => {
-  const { fitSize, outputMime } = await import('../public/media-utils.js');
-  // 照片：长边压到 1600
-  assert.deepEqual(fitSize(3200, 2400, { isPhoto: true, maxSide: 1600 }), { width: 1600, height: 1200 });
-  // 照片但本来就小：不动
-  assert.deepEqual(fitSize(800, 600, { isPhoto: true, maxSide: 1600 }), { width: 800, height: 600 });
-  // 截图：保持原尺寸（压了会糊字）
-  assert.deepEqual(fitSize(2400, 1800, { isPhoto: false, maxSide: 1600 }), { width: 2400, height: 1800 });
-  // 输出格式：只有 JPEG 保持 JPEG，WebP 也转 PNG
+test('上传压缩：照片 1600、截图 2000，两者都有上限', async () => {
+  const { fitSize, outputMime, PHOTO_MAX_SIDE, SHOT_MAX_SIDE } = await import('../public/media-utils.js');
+  const clamp = (w, h, isPhoto) => fitSize(w, h, { isPhoto, maxSide: PHOTO_MAX_SIDE, maxSideForShot: SHOT_MAX_SIDE });
+
+  assert.deepEqual(clamp(3200, 2400, true), { width: 1600, height: 1200 }, '照片压到 1600');
+  assert.deepEqual(clamp(800, 600, true), { width: 800, height: 600 }, '小图不动');
+  assert.deepEqual(clamp(2400, 1800, false), { width: 2000, height: 1500 }, '截图放宽到 2000');
+  // M3 的关键：截图也必须有上限。以前「保原尺寸」会让一张 4000×3000 的截图原样进 PPTX
+  assert.deepEqual(clamp(4000, 3000, false), { width: 2000, height: 1500 }, '超大截图也要收');
+  assert.deepEqual(clamp(1200, 800, false), { width: 1200, height: 800 }, '正常截图不缩放');
+
   assert.equal(outputMime(true), 'image/jpeg');
-  assert.equal(outputMime(false), 'image/png');
+  assert.equal(outputMime(false), 'image/png', 'WebP 也转 PNG');
 });

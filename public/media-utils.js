@@ -18,15 +18,28 @@ export function mediaStillReferenced(deck, mediaId) {
 }
 
 /**
- * 算压缩后的尺寸。
- * 照片（JPEG）压到最长边 maxSide；截图（PNG/WebP）保持原尺寸。
- * 统一压会糊掉截图里的字，而 PPT 配图多半是截图。
+ * 照片的最长边上限。压太狠人脸会糊，1600 是常用平衡点。
  */
-export function fitSize(width, height, { isPhoto, maxSide }) {
-  if (!isPhoto || !maxSide) return { width, height };
+export const PHOTO_MAX_SIDE = 1600;
+/**
+ * 截图/图表的最长边上限。
+ * 必须**有上限**：一张 4000×3000 的手机截图原样嵌进 PPTX，单张就能把文件撑到几十 MB，
+ * 而 PPT 里的图几乎都是截图。2000 足够在投影上看清小字，又不会让文件失控。
+ */
+export const SHOT_MAX_SIDE = 2000;
+
+/**
+ * 算压缩后的尺寸。
+ * - 照片按 PHOTO_MAX_SIDE 收
+ * - 截图按 SHOT_MAX_SIDE 收（比照片宽松，因为细节是字）
+ * 两者都有上限，不会出现「保原尺寸」导致文件失控的情况。
+ */
+export function fitSize(width, height, { isPhoto, maxSide, maxSideForShot }) {
+  const limit = isPhoto ? maxSide : maxSideForShot;
+  if (!limit) return { width, height };
   const longest = Math.max(width, height);
-  if (longest <= maxSide) return { width, height };
-  const k = maxSide / longest;
+  if (longest <= limit) return { width, height };
+  const k = limit / longest;
   return { width: Math.round(width * k), height: Math.round(height * k) };
 }
 

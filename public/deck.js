@@ -1,7 +1,7 @@
 // PPT 工作流的页面脚本：材料 → 大纲（可编辑）→ 页面预览 → 质检 → PPTX。
 // 和简历工作流共享导航与存储层，但引擎完全不共享（不读 resume_versions，简历也不读 decks）。
 
-import { mediaStillReferenced, fitSize, outputMime } from '/media-utils.js';
+import { mediaStillReferenced, fitSize, outputMime, PHOTO_MAX_SIDE, SHOT_MAX_SIDE } from '/media-utils.js';
 import { fileToText } from './importers.js';
 import { applyRuntime } from './runtime.js';
 
@@ -89,12 +89,15 @@ async function generate() {
 //   JPEG 多半是照片 → 最长边压到 1600
 //   PNG/WEBP 多半是截图或图表 → 保原尺寸，只统一转成 PNG
 // 统一压 1600 会把截图里的字压糊，而 PPT 里的配图恰恰多是截图。
-const IMAGE_MAX_PHOTO_SIDE = 1600;
 
 async function compressImage(file) {
   const isPhoto = file.type === 'image/jpeg';
   const bmp = await createImageBitmap(file);
-  const { width, height } = fitSize(bmp.width, bmp.height, { isPhoto, maxSide: IMAGE_MAX_PHOTO_SIDE });
+  const { width, height } = fitSize(bmp.width, bmp.height, {
+    isPhoto,
+    maxSide: PHOTO_MAX_SIDE,
+    maxSideForShot: SHOT_MAX_SIDE,
+  });
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
