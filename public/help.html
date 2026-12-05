@@ -198,6 +198,21 @@
           </div>
         </article>
 
+        <article class="card" id="llm-compare-card">
+          <div class="cardhead"><h2>对比：接了模型之后多了什么</h2></div>
+          <p class="muted" style="font-size:13px;line-height:1.9">
+            贴一段 JD，同时跑两遍：一遍纯规则，一遍规则 + 模型。
+            这里会列出<strong>模型补上的能力项</strong>，以及<strong>它给了但被校验拦掉的</strong>——后者才是「不编造」还成立的证据。
+          </p>
+          <textarea id="cmpJd" class="label-input" rows="5" style="width:100%;margin-top:10px;font-family:inherit"
+            placeholder="贴一段 JD 原文，例如：&#10;跨境业务产品经理&#10;任职要求:&#10;1.本科及以上学历&#10;2.具有良好的英语读写能力"></textarea>
+          <div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button id="cmpRun">对比一下</button>
+            <span id="cmpStatus" class="muted" style="font-size:12.5px"></span>
+          </div>
+          <div id="cmpOut" style="margin-top:14px"></div>
+        </article>
+
         <article class="card">
           <div class="cardhead"><h2>清除本机数据</h2></div>
           <p class="muted" style="font-size:13px;line-height:1.9">
@@ -288,6 +303,64 @@
         $('#llmKey').value = '';
         $('#llmEnabled').checked = false;
         showLlm('密钥已清除');
+      });
+
+      // —— 对比视图：规则 vs 规则+模型 ——
+      const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+      $('#cmpRun')?.addEventListener('click', async () => {
+        const text = $('#cmpJd').value.trim();
+        const out = $('#cmpOut');
+        const st = $('#cmpStatus');
+        if (!text) { st.textContent = '先贴一段 JD'; return; }
+        st.textContent = '正在对比…（会真的调用一次模型）';
+        out.innerHTML = '';
+        try {
+          const res = await fetch('/api/llm/parse-jd', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ jd_text: text }),
+          });
+          const d = await res.json();
+          if (!d.ok) { st.textContent = '失败：' + (d.error || '未知'); return; }
+
+          if (d.degraded) {
+            st.textContent = `模型没调通（${d.degraded}），下面只有规则结果`;
+          } else {
+            const c = d.counts;
+            st.textContent = `${d.elapsed_ms}ms · 规则抽到 ${c.rule_competencies} 项，模型提议 ${c.model_proposed} 项，采纳 ${c.accepted} 项，拦掉 ${c.dropped} 项`;
+          }
+
+          const row = (label, name, sub, tone) =>
+            `<div style="padding:6px 0;border-bottom:1px dashed #e7eaf1">
+               <span style="font-size:11px;color:#9ca3af;min-width:64px;display:inline-block">${label}</span>
+               <strong style="color:${tone || 'inherit'}">${esc(name)}</strong>
+               ${sub ? `<div style="font-size:12px;color:#788399;margin-left:64px">${esc(sub)}</div>` : ''}
+             </div>`;
+
+          const sec = (title, items, tone, hint) =>
+            `<div style="margin-bottom:16px">
+               <div style="font-size:13px;font-weight:600;margin-bottom:6px">${title} <span style="font-weight:400;color:#9ca3af">${items.length}</span></div>
+               ${items.length ? items.join('') : `<div class="muted" style="font-size:12.5px">${hint || '（无）'}</div>`}
+             </div>`;
+
+          const ruleItems = (d.rule?.competencies ?? []).map((c) =>
+            row('规则', c.name, `${c.level} · ${c.quote || '无引用'}`, '#4b5568'),
+          );
+          const addedItems = (d.added ?? []).map((c) =>
+            row('模型补', c.name, `${c.level} · ${c.jd_quote || ''}`, '#0f766e'),
+          );
+          const droppedItems = (d.dropped ?? []).map((x) =>
+            row('拦掉', x.name || '（无名字）', x.reason + (x.quote ? ` · 「${x.quote.slice(0, 40)}」` : ''), '#b4551a'),
+          );
+
+          out.innerHTML =
+            sec('规则引擎抽到的', ruleItems, '', '没抽到能力项') +
+            sec('模型补上的（过校验、规则漏掉的）', addedItems, '', '这次没有新增 —— 要么规则已经抽全，要么模型没给出可用的') +
+            sec('模型给了但被拦掉的', droppedItems, '', '没有拦截 —— 模型这次没编');
+        } catch (err) {
+          st.textContent = '失败：' + err.message;
+        }
       });
 
       // 清除本机数据：要输「清空」两个字才执行，避免手滑。

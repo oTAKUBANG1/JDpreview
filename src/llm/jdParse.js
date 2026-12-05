@@ -61,7 +61,8 @@ export async function enhanceJdParse(jdText, ruleResult, llm) {
   const text = String(jdText ?? '');
   const base = ruleResult;
 
-  if (!llm) return { result: base, added: { competencies: 0, hard: 0 }, degraded: null };
+  const EMPTY = { added: { competencies: 0, hard: 0 }, addedCompetencies: [], addedHard: [], dropped: [], proposed: { competencies: [], hard: [] } };
+  if (!llm) return { result: base, ...EMPTY, degraded: null };
 
   let modelOut;
   try {
@@ -71,13 +72,15 @@ export async function enhanceJdParse(jdText, ruleResult, llm) {
     });
   } catch (err) {
     // 降级：把原因带回去给界面显示，但结果仍然可用
-    return { result: base, added: { competencies: 0, hard: 0 }, degraded: err.message || '模型调用失败' };
+    return { result: base, ...EMPTY, degraded: err.message || '模型调用失败' };
   }
 
   const existing = new Set((base.core_competencies ?? []).map((c) => c.name));
   const known = new Set(COMPETENCIES.map((c) => c.name));
   const addedComps = [];
-  let droppedComps = 0;
+  // 被丢掉的也要记原因 —— 界面上要把它们显示出来，
+  // 那才是「三道校验真的在拦」的证据。
+  const dropped = [];
 
   for (const item of Array.isArray(modelOut?.competencies) ? modelOut.competencies : []) {
     const name = String(item?.name ?? '').trim();
@@ -85,9 +88,15 @@ export async function enhanceJdParse(jdText, ruleResult, llm) {
     const level = item?.level === 'must' ? 'must' : 'should';
 
     // 三道校验，任何一道不过就丢
-    if (!known.has(name)) { droppedComps += 1; continue; }          // 不在词库 → 我们无法匹配，丢掉
-    if (!quoteInText(quote, text)) { droppedComps += 1; continue; }  // quote 不在原文 → 疑似编的，丢掉
-    if (existing.has(name)) continue;                                 // 规则引擎已经有了
+    if (!known.has(name)) {
+      dropped.push({ name, quote, reason: '能力项不在词库，无法匹配' });
+      continue;
+    }
+    if (!quoteInText(quote, text)) {
+      dropped.push({ name, quote, reason: 'quote 不在 JD 原文里（疑似编造）' });
+      continue;
+    }
+    if (existing.has(name)) continue; // 规则引擎已经有了，不算丢弃
 
     existing.add(name);
     addedComps.push({
@@ -107,8 +116,14 @@ export async function enhanceJdParse(jdText, ruleResult, llm) {
   const addedHard = [];
   for (const item of Array.isArray(modelOut?.hard_requirements) ? modelOut.hard_requirements : []) {
     const quote = String(item?.quote ?? '').trim();
-    if (!quoteInText(quote, text)) continue;
-    if (!HARD_RE.test(quote)) continue; // 模型说是门槛，但规则词表不认，不采信
+    if (!quoteInText(quote, text)) {
+      dropped.push({ name: `硬门槛：${quote.slice(0, 20)}`, quote, reason: 'quote 不在 JD 原文里' });
+      continue;
+    }
+    if (!HARD_RE.test(quote)) {
+      dropped.push({ name: `硬门槛：${quote.slice(0, 20)}`, quote, reason: '规则词表不认这是硬性条件' });
+      continue;
+    }
     if (existingHard.has(quote)) continue;
     existingHard.add(quote);
     addedHard.push({
@@ -120,8 +135,26 @@ export async function enhanceJdParse(jdText, ruleResult, llm) {
     });
   }
 
+  const detail = {
+    added: { competencies: addedComps.length, hard: addedHard.length },
+    addedCompetencies: addedComps,
+    addedHard: addedHard,
+    dropped,
+    // 模型原本想给的（含被丢的），对比视图要展示
+    proposed: {
+      competencies: (Array.isArray(modelOut?.competencies) ? modelOut.competencies : []).map((c) => ({
+        name: String(c?.name ?? '').trim(),
+        level: c?.level === 'must' ? 'must' : 'should',
+        quote: String(c?.quote ?? '').trim(),
+      })),
+      hard: (Array.isArray(modelOut?.hard_requirements) ? modelOut.hard_requirements : []).map((h) => ({
+        quote: String(h?.quote ?? '').trim(),
+      })),
+    },
+  };
+
   if (!addedComps.length && !addedHard.length) {
-    return { result: base, added: { competencies: 0, hard: 0 }, degraded: null };
+    return { result: base, ...detail, degraded: null };
   }
 
   return {
@@ -129,10 +162,9 @@ export async function enhanceJdParse(jdText, ruleResult, llm) {
       ...base,
       core_competencies: [...(base.core_competencies ?? []), ...addedComps],
       hard_requirements: [...(base.hard_requirements ?? []), ...addedHard],
-      // 让界面能说明「这次模型帮上忙了」
-      llm_enhanced: { competencies: addedComps.length, hard: addedHard.length, dropped: droppedComps },
+      llm_enhanced: { competencies: addedComps.length, hard: addedHard.length, dropped: dropped.length },
     },
-    added: { competencies: addedComps.length, hard: addedHard.length },
+    ...detail,
     degraded: null,
   };
 }

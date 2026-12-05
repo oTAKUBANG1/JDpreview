@@ -123,7 +123,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.21.0',
+          version: '1.21.1',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -281,22 +281,37 @@ export function createApp(options = {}) {
         const { parseJD } = await import('./engine/jdParse.js');
         const ruleResult = parseJD(text);
         const started = Date.now();
-        const { result, added, degraded } = await enhanceJdParse(text, ruleResult, llm);
+        const out = await enhanceJdParse(text, ruleResult, llm);
+
+        // 对比视图要看到的四样东西：规则抽到什么、模型补了什么、
+        // 模型给的哪些被校验拦了（带原因）、模型原本想给什么。
         return json(res, 200, {
           ok: true,
           elapsed_ms: Date.now() - started,
-          degraded, // 非空表示模型失败退回了规则引擎
-          added,
+          degraded: out.degraded, // 非空表示模型失败退回了规则引擎
+          counts: {
+            rule_competencies: (ruleResult.core_competencies ?? []).length,
+            model_proposed: out.proposed?.competencies?.length ?? 0,
+            accepted: out.added?.competencies ?? 0,
+            dropped: out.dropped?.length ?? 0,
+          },
           rule: {
             title: ruleResult.role_summary?.title ?? '',
-            competencies: (ruleResult.core_competencies ?? []).length,
-            hard: (ruleResult.hard_requirements ?? []).length,
+            competencies: (ruleResult.core_competencies ?? []).map((c) => ({
+              name: c.name,
+              level: c.level,
+              quote: c.jd_quote ?? '',
+            })),
+            hard: (ruleResult.hard_requirements ?? []).map((h) => ({ text: h.text })),
           },
           result: {
-            title: result.role_summary?.title ?? '',
-            core_competencies: result.core_competencies ?? [],
-            hard_requirements: result.hard_requirements ?? [],
+            title: out.result.role_summary?.title ?? '',
+            core_competencies: out.result.core_competencies ?? [],
+            hard_requirements: out.result.hard_requirements ?? [],
           },
+          added: out.addedCompetencies ?? [],
+          dropped: out.dropped ?? [],
+          proposed: out.proposed ?? { competencies: [], hard: [] },
         });
       }
 

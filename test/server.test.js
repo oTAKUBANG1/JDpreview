@@ -7,7 +7,13 @@ import { parseJD } from '../src/engine/jdParse.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
 
 async function withServer(fn, options = {}) {
-  const server = createApp({ store: openStore(':memory:'), ...options });
+  const server = createApp({
+    store: openStore(':memory:'),
+    // 测试用独立的空配置：不读用户真实的 data/llm.json，
+    // 否则「配了模型」会改变 health 的 external_model，测试跟着环境漂。
+    llmConfigPath: 'tmp/test-llm-config.json',
+    ...options,
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address();

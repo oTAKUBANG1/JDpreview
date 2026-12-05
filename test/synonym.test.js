@@ -2,7 +2,7 @@
 // 所以这组用例有两半：一半证明「该中的中了」，一半证明「不该中的仍然不中」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mentionsCompetency, termsOf, weakTermsOf, findCompetencies } from '../src/engine/lexicon.js';
+import { mentionsCompetency, termsOf, weakTermsOf, findCompetencies, COMPETENCIES } from '../src/engine/lexicon.js';
 import { analyze } from '../src/engine/pipeline.js';
 
 // 真实简历里的原句（网络工程师岗，选自许国礼-简历）
@@ -106,4 +106,22 @@ test('但真的在讲网络/设备时，「问题分析」仍然算排障', () =
   const netLine = '对失败用例进行分析，针对技术问题进行复盘，负责设备故障处理';
   assert.equal(mentionsCompetency(netLine, '网络排障'), true);
   assert.ok(findCompetencies(netLine).some((c) => c.name === '网络排障'));
+});
+
+// —— v1.21.1：词库不许有重名 ——
+test('词库没有重名条目（同一件事不能进两遍）', () => {
+  // 曾经同时存在「英语」和「英语能力」两个条目：规则抽到前者、模型补后者，
+  // 同一件事在结果里出现两次。这类重复很难靠肉眼发现，只能靠断言。
+  const list = COMPETENCIES.map((c) => c.name);
+  const dup = list.filter((n, i) => list.indexOf(n) !== i);
+  assert.deepEqual(dup, [], `重复的能力项：${dup.join('、')}`);
+});
+
+test('「英文流利」和「英语读写」都归到同一个能力项', () => {
+  // 合并后不该再分叉
+  const a = findCompetencies('英文流利').map((c) => c.name);
+  const b = findCompetencies('具有良好的英语读写能力').map((c) => c.name);
+  assert.deepEqual(a, ['英语能力']);
+  assert.deepEqual(b, ['英语能力']);
+  assert.equal(a[0] === b[0], true, '同一个概念不能有两个名字');
 });
