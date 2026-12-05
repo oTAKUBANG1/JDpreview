@@ -13,6 +13,7 @@ import './realdata.test.js';
 import './preview.test.js';
 import './render-consistency.test.js';
 import './frontend.test.js';
+import './llm.test.js';
 import './gate.test.js';
 import './pipeline.test.js';
 import './server.test.js';

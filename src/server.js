@@ -18,6 +18,9 @@ import { buildDiff, attributeRemovals } from './engine/diff.js';
 import { fetchPage } from './fetcher.js';
 import { openStore } from './store.js';
 import { createMediaStore, MAX_BYTES, ALLOWED_MIME } from './media.js';
+import { createLlm, isUsable } from './llm/index.js';
+import { createConfigStore } from './llm/config.js';
+import { enhanceJdParse } from './llm/jdParse.js';
 import { recommendJobs } from './recommend.js';
 import { buildProfile } from './engine/profile.js';
 import { previewJd } from './preview.js';
@@ -111,6 +114,8 @@ export function createApp(options = {}) {
   // 图片走独立目录：它不是「记录」，是文件；和 sqlite 放一起备份/迁移都别扭
   const mediaDir = options.mediaDir ?? process.env.JD_MEDIA ?? 'data/media';
   const media = options.media ?? createMediaStore(mediaDir);
+  // 模型配置：默认不接。存在 data/llm.json，只在本机
+  const llmConfig = options.llmConfig ?? createConfigStore(options.llmConfigPath ?? 'data/llm.json');
   const bindHost = options.host ?? DEFAULT_HOST;
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -118,12 +123,12 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.20.3',
+          version: '1.21.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
           // 出网能力也如实报：现在只有用户主动贴链接时才会抓那一页，没有外部模型
-          outbound: { link_import: true, external_model: false },
+          outbound: { link_import: true, external_model: isUsable(llmConfig.read()) },
         });
       }
       if (req.method === 'GET' && url.pathname === '/api/samples') {
@@ -232,6 +237,67 @@ export function createApp(options = {}) {
           template: String(body.template ?? 'plain'),
         });
         return attachment(res, buf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.docx`, DOCX_MIME);
+      }
+
+      // —— 大模型配置（OpenAI 兼容）——
+      // key 只存本机 data/llm.json，不上传、不进 sqlite；
+      // GET 永远不返回明文，只说「有没有配」。
+      if (req.method === 'GET' && url.pathname === '/api/llm/config') {
+        return json(res, 200, { ok: true, config: llmConfig.public() });
+      }
+      if (req.method === 'PUT' && url.pathname === '/api/llm/config') {
+        const body = await readBody(req);
+        const next = llmConfig.write(body);
+        return json(res, 200, { ok: true, config: llmConfig.public(next) });
+      }
+      // 测试连接：真发一次最小请求，让用户在保存前就知道 key 对不对
+      if (req.method === 'POST' && url.pathname === '/api/llm/test') {
+        const body = await readBody(req);
+        // 允许用「临时配置」测试（还没保存时先试），没传就用已存的
+        const temp = body?.base_url || body?.api_key ? body : null;
+        const cfg = temp ? { ...llmConfig.read(), ...temp, enabled: true } : llmConfig.read();
+        const llm = createLlm(cfg);
+        if (!llm) return json(res, 422, { ok: false, error: '配置不完整：需要 base_url、api_key、model' });
+        const started = Date.now();
+        try {
+          const out = await llm.completeJson({
+            system: '你是一个连通性测试接口。只输出 JSON：{"ok":true}',
+            user: 'ping',
+            timeoutMs: 15000,
+          });
+          return json(res, 200, { ok: true, elapsed_ms: Date.now() - started, echo: out });
+        } catch (err) {
+          return json(res, 200, { ok: false, error: err.message || '连接失败' });
+        }
+      }
+      // 用模型增强 JD 解析（先给独立入口，不动主分析流程）
+      if (req.method === 'POST' && url.pathname === '/api/llm/parse-jd') {
+        const body = await readBody(req);
+        const text = String(body.jd_text ?? '');
+        if (!text.trim()) return json(res, 422, { ok: false, error: '没有 JD 内容' });
+        const llm = createLlm(llmConfig.read());
+        if (!llm) return json(res, 422, { ok: false, error: '还没配置模型，请先在设置里填 base_url / api_key / model' });
+
+        const { parseJD } = await import('./engine/jdParse.js');
+        const ruleResult = parseJD(text);
+        const started = Date.now();
+        const { result, added, degraded } = await enhanceJdParse(text, ruleResult, llm);
+        return json(res, 200, {
+          ok: true,
+          elapsed_ms: Date.now() - started,
+          degraded, // 非空表示模型失败退回了规则引擎
+          added,
+          rule: {
+            title: ruleResult.role_summary?.title ?? '',
+            competencies: (ruleResult.core_competencies ?? []).length,
+            hard: (ruleResult.hard_requirements ?? []).length,
+          },
+          result: {
+            title: result.role_summary?.title ?? '',
+            core_competencies: result.core_competencies ?? [],
+            hard_requirements: result.hard_requirements ?? [],
+          },
+        });
       }
 
       // —— 图片（本地媒体）——

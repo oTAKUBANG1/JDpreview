@@ -162,6 +162,42 @@
           </p>
         </article>
 
+        <article class="card" id="llm-card">
+          <div class="cardhead"><h2>接入自己的模型（可选）</h2></div>
+          <p class="muted" style="font-size:13px;line-height:1.9">
+            默认<strong>不接任何模型</strong>，全部本地规则处理。如果你想用模型增强 JD 解析，在这里填自己的接口。
+          </p>
+          <p class="muted" style="font-size:13px;line-height:1.9;color:#b4551a">
+            ⚠ 开启后，<strong>JD 原文会发送到你自己填的地址</strong>。这不再是「数据不出机器」。
+            接口地址、密钥、模型名都只存在本机 <code>data/llm.json</code>，<strong>明文</strong>，不上传、不进数据库。
+          </p>
+
+          <div class="form-grid" style="display:grid;gap:10px;max-width:560px;margin-top:14px">
+            <label style="font-size:12.5px;color:var(--muted)">接口地址（OpenAI 兼容）
+              <input id="llmBase" class="label-input" style="width:100%;margin-top:4px"
+                     placeholder="https://api.deepseek.com/v1" />
+            </label>
+            <label style="font-size:12.5px;color:var(--muted)">API Key
+              <input id="llmKey" class="label-input" type="password" style="width:100%;margin-top:4px"
+                     placeholder="留空表示不修改已保存的密钥" />
+            </label>
+            <label style="font-size:12.5px;color:var(--muted)">模型名
+              <input id="llmModel" class="label-input" style="width:100%;margin-top:4px"
+                     placeholder="deepseek-chat" />
+            </label>
+            <label style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:8px">
+              <input type="checkbox" id="llmEnabled" /> 启用（关掉就完全走本地规则）
+            </label>
+          </div>
+
+          <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button id="llmSave">保存</button>
+            <button id="llmTest" class="ghost">测试连接</button>
+            <button id="llmClear" class="ghost danger">清除密钥</button>
+            <span id="llmStatus" class="muted" style="font-size:12.5px"></span>
+          </div>
+        </article>
+
         <article class="card">
           <div class="cardhead"><h2>清除本机数据</h2></div>
           <p class="muted" style="font-size:13px;line-height:1.9">
@@ -186,13 +222,79 @@
       import { applyRuntime } from '/runtime.js';
       applyRuntime();
 
+      // —— 模型配置 ——
+      const $ = (sel) => document.querySelector(sel);
+      const llmStatus = $('#llmStatus');
+      const showLlm = (text, bad = false) => {
+        llmStatus.textContent = text;
+        llmStatus.style.color = bad ? '#c0392b' : '';
+      };
+
+      async function loadLlm() {
+        try {
+          const { config } = await (await fetch('/api/llm/config')).json();
+          $('#llmBase').value = config.base_url ?? '';
+          $('#llmModel').value = config.model ?? '';
+          $('#llmEnabled').checked = Boolean(config.enabled);
+          showLlm(config.has_key ? '已保存密钥' : '还没填密钥');
+        } catch {
+          showLlm('读取配置失败', true);
+        }
+      }
+      loadLlm();
+
+      $('#llmSave')?.addEventListener('click', async () => {
+        const patch = {
+          base_url: $('#llmBase').value.trim(),
+          model: $('#llmModel').value.trim(),
+          enabled: $('#llmEnabled').checked,
+        };
+        const key = $('#llmKey').value.trim();
+        if (key) patch.api_key = key;
+        try {
+          const res = await fetch('/api/llm/config', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(patch),
+          });
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || '保存失败');
+          $('#llmKey').value = '';
+          showLlm(data.config.ready ? '已保存并启用' : '已保存（未启用或缺密钥）');
+        } catch (err) {
+          showLlm('保存失败：' + err.message, true);
+        }
+      });
+
+      $('#llmTest')?.addEventListener('click', async () => {
+        showLlm('正在测试…');
+        try {
+          const res = await fetch('/api/llm/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+          const data = await res.json();
+          if (data.ok) showLlm(`连接成功（${data.elapsed_ms}ms）`);
+          else showLlm('连接失败：' + (data.error || '未知错误'), true);
+        } catch (err) {
+          showLlm('连接失败：' + err.message, true);
+        }
+      });
+
+      $('#llmClear')?.addEventListener('click', async () => {
+        if (!confirm('清除已保存的 API Key？清除后会回到纯本地处理。')) return;
+        await fetch('/api/llm/config', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ clear_key: true }),
+        });
+        $('#llmKey').value = '';
+        $('#llmEnabled').checked = false;
+        showLlm('密钥已清除');
+      });
+
       // 清除本机数据：要输「清空」两个字才执行，避免手滑。
       const btn = document.getElementById('clearData');
       const out = document.getElementById('clearResult');
       btn?.addEventListener('click', async () => {
-        const typed = prompt('这会删掉本机全部 JD、简历版本和 PPT 演示，无法恢复。
-
-确认请输入「清空」两个字：');
+        const typed = prompt('这会删掉本机全部 JD、简历版本和 PPT 演示，无法恢复。\n\n确认请输入「清空」两个字：');
         if (typed !== '清空') {
           if (typed !== null) out.textContent = '没输对，已取消。';
           return;
