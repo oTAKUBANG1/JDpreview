@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.22.1] - 2026-12-06 · WPS 兼容性验证通过
+
+进度表里「WPS 未验证」这条缺口补上了。用户本机装了 WPS Office 12.1.0.29690，实测如下。
+
+### 验证结果
+
+| 类别 | 总数 | 通过 | 关键指标 |
+|---|---|---|---|
+| PPTX（5 主题 + 版式样稿） | 6 | **6** | 页数对、`pptx-layouts` 的表格被 WPS 认出 |
+| DOCX（7 套模板） | 7 | **7** | 页码/段落数对、sidebar 的表格被认出 |
+| 带图片的 PPTX | 1 | **1** | 图片比例 2.000，**没变形** |
+| 导出 PDF | 6 | **6** | 渲染管线走得通 |
+
+**视觉确认**（WPS 导出 PDF 后渲染成人眼核对）：
+- PPTX：顶部蓝条、浅色背景、雅黑大标题都正常
+- DOCX 两栏：左浅青底、左右分栏、姓名大字、联系方式灰字、右栏下划线，全部正常
+
+### 踩到的两个坑（已写进脚本注释）
+
+1. **WPS 的 COM 会伪装成 Office**：`KWps.Application` / `KWPP.Application` 的 `Name` 报的是 `Microsoft Word` / `Microsoft PowerPoint`，只看 Name 会以为在测 Office。**要靠 `Path` 判断**（`D:\WPS\...\office6`）。
+2. **`Presentations.Open` 只吃单参数**：传 Office 那套四参数（FileName, ReadOnly, Untitled, WithWindow）会让 WPS 演示进程直接崩，返回 `0x800706BA`（RPC 服务器不可用）。
+
+另外：WPS 文字的 Document 对象**没有 `Visible` 属性**，设它会抛 `PropertyNotFound`。
+
+### Added
+- `scripts/verify-wps.ps1`：可复跑的 WPS 兼容性检查（需要本机装 WPS）
+- 文件存为 UTF-8 with BOM —— PowerShell 5.1 按 GBK 读无 BOM 文件会把中文字符串截断，脚本直接语法错误。这个坑也踩过一次。
+
+### 结论
+**WPS 兼容性通过了。** 之前「国内用户大概率用 WPS」这条风险可以划掉。
+
+### Tests
+- 263 用例不受影响（WPS 验证是外部脚本，不进 test suite）。
+
 ## [1.22.0] - 2026-12-06 · 端到端测试入库（补第 3 条缺口）
 
 进度表里第 3 条缺口是「端到端脚本没入库，45 项检查是一次性的」。这一版把它变成可回归的资产。

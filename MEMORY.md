@@ -93,6 +93,8 @@ decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phra
 25. **Office 默认主题的中文字体在 script="Hans"**：`<a:ea typeface=""/>` 是空串，真正生效的是 `<a:font script="Hans" typeface="宋体"/>`。只改 a:ea 没用（这次就踩了，导出全是宋体）。
 26. **PowerShell 的 COM 输出会把中文换行搅乱**：逐行打印 slide 文本时中文多行会并到上一行，看起来像「这页没内容」。**验证内容要用 python-pptx 读 XML**，不要信 PowerShell 的文本输出。
 27c. **「给了数据」和「让系统决定」要能区分**：样稿写了 `layout: two-col`，但 `layoutMode` 默认 auto，inferLayout 把空要点推成 bullet-list，显式版式被静默忽略（v1.9 QA 的 P1）。默认值应该是「给了明确意图就照做，没给才推断」。
+27p. **WPS 的 COM 会伪装成 Office**：`KWps/KWPP.Application` 的 `Name` 报 `Microsoft Word/PowerPoint`，只看 Name 会以为在测 Office —— **靠 `Path` 判断**（`D:\WPS\...\office6`）。另外 `Presentations.Open` 只吃单参数，传 Office 的四参数会让进程崩（0x800706BA）；WPS 文字的 Document 没有 `Visible` 属性。
+27q. **PowerShell 脚本存 UTF-8 要带 BOM**：5.1 按 GBK 读无 BOM 文件会把中文字符串截断，报「字符串缺少终止符」。
 27o. **校准数据的时间点**：同一个问题（N4 页数估算）我错了两次——先说 124pt≈1.5 页（实际 0.17 页），修完漏算后又用「修之前」的偏差加了个 1.46 系数。修后 blue 的 raw 已是 1.32 页本就该报 2 页，系数成了放大器，把 roomy/teal 推成假的 3 页。**拿旧地图找新路，越修越错**。
 27n. **现象在 A 模块，根因可能在 B**：X3 我以为是词库缺「英语能力」，实测 `findCompetencies` 明明能命中——真正问题是 `LABEL_RE` 不认「工作要求」，那句根本没走到匹配。**顺着数据流走一遍再下结论**。
 27m. **出审查包必须核对 `git diff --since..HEAD -- src public test` 非空**：我用错误的起点出包，把功能提交整个排除在外，还删掉了含正确 diff 的旧包，理由也写错了。**「包看起来完整」不等于「包里有源码」**。已给脚本加保护：新包源码 diff 章节少于旧包时不删旧包。
