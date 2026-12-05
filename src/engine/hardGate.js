@@ -108,7 +108,9 @@ export function compareHardRequirements(resumeText, jdJson) {
         );
       }
 
-      const yearMatch = clause.match(/(\d+)\s*年(以上|及以上)?/);
+      // 「1-3 年」这种区间取下限当门槛：低于 1 年就不满足，3 年只是上限。
+      // 以前这里只认「N 年以上」，区间写法直接跳过 → 年限门槛静默缺席（X2）。
+      const yearMatch = clause.match(/(\d+)\s*(?:[-~–—至]\s*\d+\s*)?年(以上|及以上)?/);
       if (!yearMatch) continue;
       // 「经验不限 / 零基础可培养」里的年限只是描述，不是门槛
       if (/经验不限|可培养|零基础|不限经验/.test(clause)) continue;

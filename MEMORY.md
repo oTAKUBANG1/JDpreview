@@ -7,7 +7,7 @@
 - 启动：`node src/server.js` → http://127.0.0.1:3080
   - `/` 项目总览 · `/resume.html` 简历优化 · `/deck.html` PPT 制作 · `/pdf.html` PDF 材料 · `/help.html` 使用说明
   - 演示：`/resume.html?demo=1`（自动填示例跑一遍）
-- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 237 条
+- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 241 条
 - 人工验收辅助：`python scripts/verify-pptx.py <文件>`（第三方库复读，不等于真机打开）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
 - UI 设计源：`D:\project-demo\jdpreview-design\WORKBENCH-UI原型.html`（评审产出，只作参考，不入库到 JDpreview）
@@ -93,6 +93,7 @@ decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phra
 25. **Office 默认主题的中文字体在 script="Hans"**：`<a:ea typeface=""/>` 是空串，真正生效的是 `<a:font script="Hans" typeface="宋体"/>`。只改 a:ea 没用（这次就踩了，导出全是宋体）。
 26. **PowerShell 的 COM 输出会把中文换行搅乱**：逐行打印 slide 文本时中文多行会并到上一行，看起来像「这页没内容」。**验证内容要用 python-pptx 读 XML**，不要信 PowerShell 的文本输出。
 27c. **「给了数据」和「让系统决定」要能区分**：样稿写了 `layout: two-col`，但 `layoutMode` 默认 auto，inferLayout 把空要点推成 bullet-list，显式版式被静默忽略（v1.9 QA 的 P1）。默认值应该是「给了明确意图就照做，没给才推断」。
+27n. **现象在 A 模块，根因可能在 B**：X3 我以为是词库缺「英语能力」，实测 `findCompetencies` 明明能命中——真正问题是 `LABEL_RE` 不认「工作要求」，那句根本没走到匹配。**顺着数据流走一遍再下结论**。
 27m. **出审查包必须核对 `git diff --since..HEAD -- src public test` 非空**：我用错误的起点出包，把功能提交整个排除在外，还删掉了含正确 diff 的旧包，理由也写错了。**「包看起来完整」不等于「包里有源码」**。已给脚本加保护：新包源码 diff 章节少于旧包时不删旧包。
 27l. **算错了就要认，尤其是数字**：我排期时说「漏算 124pt ≈ 1.5 页」，实际是 0.17 页，差 9 倍——照那个调系数会把本来正确的模板全推成多报。**任何「差多少」的判断都要拿页面实际高度除一遍再写**。
 27k. **样例数据只会验证「顺利路径」**：产品经理 JD × 网络工程师简历这种跨行组合，样例里永远没有，所以「必须项全缺」那条判定链路从没被走过；测试里的 JD 也不会写「问题解决能力」这种软话。**真实数据的第一个价值是打穿顺利路径**。

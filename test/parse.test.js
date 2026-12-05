@@ -55,3 +55,30 @@ test('JD 未强调任何能力项时，取前 3 条做 must 并给出提示', ()
   assert.ok(jd.core_competencies.some((c) => c.level === 'must'));
   assert.ok(jd.jd_quality_notes.length > 0);
 });
+
+// —— v1.20.0：X1/X2/X3 三个真实数据问题 ——
+test('X1 岗位名不粘连薪资', () => {
+  const r = parseJD('跨境业务产品经理15-25K\n岗位职责:\n1.负责产品规划\n任职要求:\n1.本科');
+  assert.equal(r.role_summary.title, '跨境业务产品经理');
+});
+
+test('X2 区间年限「1-3年」认成硬门槛，取下限', () => {
+  const r = parseJD('产品经理\n任职要求:\n1.1-3年工作经验\n2.本科及以上学历');
+  const texts = (r.hard_requirements ?? []).map((h) => h.text).join(' ');
+  assert.match(texts, /1-3年/, '区间年限必须进硬门槛，否则 5 年简历投这个岗不会被拦');
+});
+
+test('X3 「英语读写能力」进能力项，不再静默丢弃', () => {
+  const r = parseJD('产品经理\n工作要求:\n1.具有良好的英语读写能力');
+  const names = (r.core_competencies ?? []).map((c) => c.name);
+  assert.ok(names.includes('英语能力'), `实际能力项：${names.join(',')}`);
+});
+
+test('「工作要求」这个标签要能切换模式（原来只认「任职要求」）', () => {
+  // 不认「工作要求」时 mode 停在 duty，而「具有…能力」又没有动作词，
+  // 整句会被当成背景介绍丢掉 —— 这才是 X3 的真正根因。
+  const withLabel = parseJD('产品经理\n工作要求:\n1.具有良好的英语读写能力');
+  const withoutLabel = parseJD('产品经理\n1.具有良好的英语读写能力');
+  assert.ok((withLabel.core_competencies ?? []).some((c) => c.name === '英语能力'));
+  assert.ok((withoutLabel.core_competencies ?? []).some((c) => c.name === '英语能力'), '没有标签也不该丢');
+});

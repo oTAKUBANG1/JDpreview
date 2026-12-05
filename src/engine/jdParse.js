@@ -24,16 +24,29 @@ function weightOf(c) {
 
 
 const NOISE_RE = /(薪资|薪酬|月薪|年薪|薪|五险|公积金|福利|补贴|年终奖|期权|股权|弹性工作|双休|大小周|团建|下午茶|零食|办公地点|工作地点|上班地点|公司地址|地铁|邮箱|简历投递|投递简历|简历请|创始人|融资|天使轮|A轮|B轮|C轮|D轮|上市公司|我们是一家|公司简介|关于我们|团队规模|公司规模|招聘流程|面试流程|年假|带薪|餐补|房补|交通补|节日|生日|体检)/;
-const LABEL_RE = /^(岗位职责|工作职责|职位描述|工作内容|你将负责|你将会|负责内容|任职要求|岗位要求|任职资格|职位要求|我们希望你|希望你|你需要|加分项|优先条件|加分|we(?:'| a)?re looking for|requirements?|responsibilities|what you(?:'| w)ll do|qualifications|nice to have|about you)[:：]?$/i;
+const LABEL_RE = /^(岗位职责|工作职责|职位描述|工作内容|你将负责|你将会|负责内容|任职要求|岗位要求|任职资格|职位要求|工作要求|任职条件|要求|我们希望你|希望你|你需要|加分项|优先条件|加分|we(?:'| a)?re looking for|requirements?|responsibilities|what you(?:'| w)ll do|qualifications|nice to have|about you)[:：]?$/i;
 const DUTY_LABEL_RE = /职责|工作内容|你将|负责内容|职位描述/;
 const BONUS_LABEL_RE = /加分|优先/;
 
-const HARD_RE = /(本科|硕士|博士|大专|统招|全日制|985|211|双一流|\d+\s*年(以上|及以上)|[一二两三四五六七八九十]+\s*年(以上|及以上)|必须|仅限|至少|需具备|须具备|要求具备|持有|证书|CET-?[46]|雅思|托福|英语(四|六)级)/;
+const HARD_RE = /(本科|硕士|博士|大专|统招|全日制|985|211|双一流|\d+\s*[-~–—至]\s*\d+\s*年|\d+\s*年(以上|及以上)|[一二两三四五六七八九十]+\s*年(以上|及以上)|必须|仅限|至少|需具备|须具备|要求具备|持有|证书|CET-?[46]|雅思|托福|英语(四|六)级)/;
 const NICE_RE = /(优先|加分|更佳|更好|为佳|了解即可|锦上添花|者优先|有…?者优先)/;
 const EMPHASIS_RE = /(核心|重点|关键|必须|主导|独立负责|从0到1|从 0 到 1)/;
-const ACTION_RE = /(负责|参与|推动|设计|制定|搭建|运营|分析|输出|管理|优化|落地|协同|推进|迭代|产出|建设|规划|跟进|维护|对接|熟悉|掌握|精通|具备|使用|承担|提供|挖掘|支持|把握|调整|有.{0,8}经验)/;
+const ACTION_RE = /(负责|参与|推动|设计|制定|搭建|运营|分析|输出|管理|优化|落地|协同|推进|迭代|产出|建设|规划|跟进|维护|对接|熟悉|掌握|精通|具备|具有|拥有|使用|承担|提供|挖掘|支持|把握|调整|有.{0,8}经验)/;
 const LEVEL_RE = /(实习|应届|校招|初级|助理|高级|资深|专家|总监|负责人|主管)/;
 const TITLE_RE = /(产品|运营|数据|算法|研发|开发|测试|设计|市场|销售|人力|财务|项目|增长|战略|商务|内容|用户研究|交互|视觉|前端|后端|全栈)[^\s，。；]{0,6}(经理|专员|总监|主管|工程师|架构师|分析师|助理|专家)/;
+
+/**
+ * 剥掉岗位名尾巴上的薪资/档位。
+ * TITLE_RE 允许岗位名后跟 ≤6 个非空字符，head 分支直接用整行，两条路都会把
+ * 「15-25K」吞进来。摘要里的岗位名会被拿去做版本默认标签，必须干净。
+ */
+function stripPay(text) {
+  return String(text ?? '')
+    .split(/[（(|｜·]/)[0]
+    .replace(/\s*\d+\s*[-~–—至]\s*\d+\s*[kK万]?\s*$/, '')
+    .replace(/\s*\d+\s*[kK万]\s*$/, '')
+    .trim();
+}
 
 const ID = (prefix, n) => `${prefix}${String(n).padStart(2, '0')}`;
 
@@ -65,13 +78,16 @@ function detectRole(units, targetRole) {
       !/^(负责|参与|推动|设计|搭建|主导|协助|制定)/.test(head) &&
       /(经理|工程师|专员|总监|主管|分析师|架构师|设计师|研究员)/.test(head)
     ) {
-      return { title: head, level: (head.match(LEVEL_RE) ?? [''])[0], domain: '', one_line: clip(unit, 50) };
+      // X1：这条分支用整行当标题，也会把薪资吞进来（「跨境业务产品经理15-25K」）。
+      // 和下面 TITLE_RE 分支用同一套清洗，别只修一处。
+      const headClean = stripPay(head);
+      return { title: headClean, level: (headClean.match(LEVEL_RE) ?? [''])[0], domain: '', one_line: clip(unit, 50) };
     }
   }
   for (const unit of units.slice(0, 4)) {
     const t = unit.match(TITLE_RE);
     if (t) {
-      const clean = t[0].split(/[（(|｜·]/)[0].trim();
+      const clean = stripPay(t[0]);
       if (clean.length >= 2) {
         return {
           title: clean,
