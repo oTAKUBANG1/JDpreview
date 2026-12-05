@@ -9,6 +9,8 @@
 // 因为导出的文件是重新排的，不是对已有 PPTX 做保真解析。
 
 import { readFileSync } from 'node:fs';
+import { fitBox } from '../deck/design/fit.js';
+export { fitBox };
 import { fileURLToPath } from 'node:url';
 import { zipSync } from '../export/zip.js';
 import { unzipEntries } from './unzip.js';
@@ -189,28 +191,6 @@ function pictureXml(shape, id, relId, imgSize = null) {
       <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
     </p:spPr>
   </p:pic>`;
-}
-
-/**
- * 图片在框内按比例居中（contain）。
- *
- * 以前直接用 shape.box + a:stretch，图会被拉成框的形状 —— 长方形图放进方框就变形。
- * 这里按原始像素算缩放比，取较小的那个（完整显示），再居中。
- * 没拿到像素尺寸时退回原框（等价于老的拉伸行为，至少不会算错）。
- */
-export function fitBox(box, imgSize) {
-  const w0 = Number(imgSize?.width) || 0;
-  const h0 = Number(imgSize?.height) || 0;
-  if (!w0 || !h0) return box;
-  const scale = Math.min(box.cx / w0, box.cy / h0);
-  const cx = Math.round(w0 * scale);
-  const cy = Math.round(h0 * scale);
-  return {
-    x: Math.round(box.x + (box.cx - cx) / 2),
-    y: Math.round(box.y + (box.cy - cy) / 2),
-    cx,
-    cy,
-  };
 }
 
 /** 一个 shape 的 XML。id 从 2 开始（1 是 spTree 自己） */

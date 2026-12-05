@@ -13,6 +13,7 @@ import { buildPptx, PPTX_MIME } from './export/pptx.js';
 import { outlineFromMaterial, normalizeDeck, qualityCheck, flattenPages } from './deck/outline.js';
 import { renderPage } from './deck/layouts/index.js';
 import { palette, SLIDE_SIZE } from './deck/design/tokens.js';
+import { fitBox } from './deck/design/fit.js';
 import { buildDiff, attributeRemovals } from './engine/diff.js';
 import { fetchPage } from './fetcher.js';
 import { openStore } from './store.js';
@@ -117,7 +118,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.19.0',
+          version: '1.19.1',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -413,10 +414,15 @@ export function createApp(options = {}) {
         const ctx = { size, colors, template: deck.template, subtitle: deck.subtitle || '' };
         const pages = flattenPages(deck).map((page, i) => {
           const out = renderPage(page, ctx);
-          // 图片在结构里只有 mediaId，前端要的是能直接放进 <img src> 的地址
-          const shapes = out.shapes.map((shape) =>
-            shape.kind === 'image' && shape.mediaId ? { ...shape, src: `/api/media/${shape.mediaId}` } : shape,
-          );
+          // 图片在结构里只有 mediaId，前端要的是能直接放进 <img src> 的地址。
+          // 同时把 box 换成**按比例缩过的框**，和导出用同一个 fitBox ——
+          // 否则预览用原框 + CSS contain、导出用缩后框，几何不同源（v1.11 的原则）。
+          const shapes = out.shapes.map((shape) => {
+            if (shape.kind !== 'image' || !shape.mediaId) return shape;
+            const meta = media.meta(shape.mediaId);
+            const fitted = fitBox(shape.box, meta ? { width: meta.width, height: meta.height } : null);
+            return { ...shape, src: `/api/media/${shape.mediaId}`, box: fitted };
+          });
           return { index: i, id: page.id, type: page.type, layout: out.layout, bg: out.bg, shapes };
         });
         return json(res, 200, { ok: true, size, pages, total: pages.length });

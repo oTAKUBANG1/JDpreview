@@ -43,6 +43,13 @@ export function createMediaStore(dir) {
       }
 
       const id = randomUUID().replace(/-/g, '').slice(0, 16);
+      // R1：尺寸完全由客户端上报，必须夹一下范围。
+      // 正常路径没影响，但负数和 1e12 这种值不拦就会原样写进元数据、再进导出几何。
+      const safeDim = (v) => {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return Math.min(Math.round(n), 10000); // 上限 10000px，够任何截图
+      };
       const item = {
         id,
         ext,
@@ -51,8 +58,8 @@ export function createMediaStore(dir) {
         name: String(name || '').slice(0, 120),
         // 像素尺寸：导出时要按它算比例，否则图片会被拉伸变形。
         // 上传方（浏览器）本来就知道，顺手带上，省得服务端解析图片头。
-        width: Number(width) || 0,
-        height: Number(height) || 0,
+        width: safeDim(width),
+        height: safeDim(height),
         created_at: new Date().toISOString(),
       };
       writeFileSync(pathOf(id, ext), data);

@@ -12,7 +12,7 @@
 // 原则：包里每一段都由 git 或测试实跑得出，不写手写摘要 —— 审查方看到的就是仓库与测试的真实状态。
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, statSync, existsSync, unlinkSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -139,8 +139,11 @@ function buildBody(compact) {
     `| 终点 | \`${head}\` |`,
     `| 提交 | ${gitSafe('log', '-1', '--format=%s', head).trim()} |`,
     `| 时间 | ${gitSafe('log', '-1', '--format=%ci', head).trim()} |`,
-    `| 文件 | ${nameStatus.length} 个 |`,
-    '| 跳过 | `reviews/`（历史审查包不参与本次审查，否则包会把自己上一版嵌进来） |',
+    // 两个数字口径不同，必须写清楚，否则读包的人会以为哪边算错了。
+    // 表格里的 N 是「参与审查的文件数」（已排除 reviews/），下面的 git diff --stat
+    // 是原始全量统计（含 reviews/）。v1.18 的包就因为没说明被指出「表格 34、统计 43」。
+    `| 参与审查的文件 | ${nameStatus.length} 个（不含 \`reviews/\`） |`,
+    '| 跳过 | `reviews/`（历史审查包不参与本次审查，否则包会把自己上一版嵌进来；下方 diff 统计含它） |',
     '',
     '```',
     stat || '（无文件差异）',
@@ -200,15 +203,29 @@ function buildBody(compact) {
 const dir = resolve(ROOT, 'reviews');
 mkdirSync(dir, { recursive: true });
 
-// 一个版本只留最新一份包，别让 hash 不同的中间产物堆在 reviews/ 里
-const { readdirSync, unlinkSync } = await import('node:fs');
-for (const f of readdirSync(dir)) {
-  if (f.startsWith(`v${version}-`) && /(\.[a-z]+)?\.md$/.test(f)) unlinkSync(resolve(dir, f));
-}
-
 const full = buildBody(false);
 const fullPath = resolve(dir, `v${version}-${head}.md`);
 writeFileSync(fullPath, full, 'utf8');
+
+// 一个版本只留最新一份包，别让 hash 不同的中间产物堆在 reviews/ 里。
+//
+// 但**新包覆盖变小时不能删旧包** —— 这出过一次事：重出包时 --since 写错（把功能提交
+// 排除在区间外），新包只剩样稿和报告，旧包里那些源码 diff 被一并删掉，审查证据净丢失。
+// 所以先比「源码 diff 章节数」：新包不覆盖源码就保留旧的，并明确提示。
+const srcDiffCount = (text) => (text.match(/^### [AMD] `[^`]+\.(?:js|mjs|json)`/gm) ?? []).length;
+const newCount = srcDiffCount(full);
+for (const f of readdirSync(dir)) {
+  if (!f.startsWith(`v${version}-`) || !/(\.[a-z]+)?\.md$/.test(f)) continue;
+  if (f === `v${version}-${head}.md` || f === `v${version}-${head}.compact.md`) continue;
+  const oldPath = resolve(dir, f);
+  const oldCount = srcDiffCount(readFileSync(oldPath, 'utf8'));
+  if (oldCount > newCount) {
+    console.warn(`⚠ 保留 ${f}：它含 ${oldCount} 个源码 diff 章节，新包只有 ${newCount} 个`);
+    console.warn('   新包可能把功能提交排除在区间外了，检查 --since。');
+    continue;
+  }
+  unlinkSync(oldPath);
+}
 
 const report = [`${fullPath}  ${full.length} bytes`];
 if (full.length > 20000) {
