@@ -378,6 +378,33 @@ test('页数估算：短内容 1 页，长内容会超', () => {
   assert.ok(r.over > 0, '应超过 2 页上限');
 });
 
+test('页数估算：区块标题的固定开销真的计进去了（v1.19 N4）', () => {
+  // v1.19 之前只算「字号 × 行数」，把 Heading1 的 before=12pt / after=6pt 全漏了。
+  // 这里不比精确页数（那是启发式，钉死会让模板微调必红），只锁「标题确实带来额外开销」。
+  const blocks = 6;
+  const withHeadings = ['姓名', ...Array.from({ length: blocks }, (_, i) => `## 区块${i}\n一段内容`)].join('\n');
+  const plainParas = ['姓名', ...Array.from({ length: blocks }, (_, i) => `区块${i}\n一段内容`)].join('\n');
+  const a = estimateDocxPages(withHeadings, 'plain');
+  const b = estimateDocxPages(plainParas, 'plain');
+  // 每个标题净增至少 14pt（12pt 段前 + 6pt 段后 − 正文本来就有 4pt 段后）
+  const mustAddEmu = blocks * 14 * 12700;
+  assert.ok(
+    a.rawEmu - b.rawEmu >= mustAddEmu,
+    `${blocks} 个标题至少应多算 ${mustAddEmu} EMU，实际只多 ${a.rawEmu - b.rawEmu}`,
+  );
+});
+
+test('页数估算：紧凑模板不该被多报（真机校准点）', () => {
+  // 真机实测（2026-12-05，7 个模板对照 Word）：
+  //   ats 1 / blue 2 / compact 1 / plain 1 / roomy 2 / sidebar 1 / teal 1
+  // 估算修完后 6/7 一致，只有 teal 会多报一页（安全方向，用户核对即可）。
+  // 这里挑两个「真机 1 页」的模板当回归点，防止以后加重开销把它们推到 2 页。
+  const short = '示例姓名\n138-0000-0000\n## 教育背景\n示例大学\n## 工作经历\n- 一条';
+  for (const tpl of ['compact', 'sidebar', 'plain']) {
+    assert.equal(estimateDocxPages(short, tpl).pages, 1, `${tpl} 的短内容应估 1 页`);
+  }
+});
+
 test('接口：/api/check-docx 返回估算结果，空内容 422', async () => {
   await withServer(async (base) => {
     const ok = await fetch(`${base}/api/check-docx`, {

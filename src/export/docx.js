@@ -217,12 +217,14 @@ export function sidebarBody(text, tpl) {
 
   // 左栏标题去掉下划线：单元格里的段落边框画不到栏宽（比底纹短一截），压在底色上更明显。
   // 底纹本身已经把区块分开了，不需要再画线。
-  const noBorder = '<w:pBdr><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/></w:pBdr>';
+  // keepNext 也要关：Heading1 带 keepNext 会「拉着下一段一起走」，两栏里每个区块标题都是
+  // Heading1，一串 keepNext 叠起来可能把整张表推到下一页，首页就空了（N3 的候选因之一）。
+  const noBorder = '<w:pBdr><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/></w:pBdr><w:keepNext w:val="0"/>';
   const leftXml = left
     .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/>${noBorder}</w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl, { sidebar: true })}`)
     .join('');
   const rightXml = right
-    .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl)}`)
+    .map((s) => `<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:keepNext w:val="0"/></w:pPr>${run(s.heading)}</w:p>${cellXml(s.lines, tpl)}`)
     .join('');
 
   // 姓名用 ResumeName（大号加粗），后面的联系方式用 ContactLine（灰色小字）。
@@ -404,28 +406,66 @@ export function estimateDocxPages(text, templateName = 'plain', limit = 2) {
   const widthEmu = (11906 - m.left - m.right) * TWIP_EMU;
   const pageEmu = (16838 - m.top - m.bottom) * TWIP_EMU;
   const bodySize = tpl.size / 2; // 半磅 → pt
-  const lineEmu = bodySize * (tpl.lineHeight / 240) * 12700;
-  const gapEmu = tpl.spacingAfter * TWIP_EMU;
+  const lineRatio = tpl.lineHeight / 240; // 行距倍数
+  const normalAfterTwip = tpl.spacingAfter ?? 80;
+  const normalAfterPt = normalAfterTwip / 20;
+
+  // —— 固定开销（v1.19 补，之前只算了「字号 × 行数」，把这些全漏了）——
+  // Heading1：before=240twip(12pt) + after=120twip(6pt)。正文段落本来就有 normalAfterPt 的段后，
+  // 所以净增是 12 + (6 - normalAfterPt)，别再重复计一次 after。
+  const headingSize = 13; // Heading1 是 26 半磅
+  const headingExtraPt = 12 + (6 - normalAfterPt);
+  // ResumeName：17pt + after=180twip(9pt)。**只有配了 nameColor 的模板才生成这个样式**
+  // （plain / compact / roomy 没有，姓名按正文排）。
+  const hasName = Boolean(tpl.nameColor);
+  const nameSize = hasName ? 17 : bodySize;
+  const nameExtraPt = hasName ? 9 - normalAfterPt : 0;
 
   let used = 0;
+  let contentIndex = 0;
   for (const raw of String(text ?? '').split('\n')) {
     const line = raw.trim();
     if (!line) continue;
     const isHeading = line.startsWith('## ');
     const isBullet = /^[-–—•·]\s+/.test(line);
     const content = isHeading ? line.slice(3).trim() : isBullet ? line.replace(/^[-–—•·]\s+/, '') : line;
-    // 标题比正文大一号（styles 里 Heading1 是 26 半磅 = 13pt）
-    const size = isHeading ? 13 : bodySize;
-    const usable = isHeading ? widthEmu : isBullet ? widthEmu - 420 * TWIP_EMU : widthEmu;
-    const chars = lineEmu > 0 ? usable / (size * 12700) : 1;
+    const usable = isBullet ? widthEmu - 420 * TWIP_EMU : widthEmu;
+
+    let size = bodySize;
+    let extraPt = 0;
+    if (isHeading) {
+      size = headingSize;
+      extraPt = headingExtraPt;
+    } else if (contentIndex === 0 && hasName) {
+      size = nameSize;
+      extraPt = nameExtraPt;
+    }
+    contentIndex += 1;
+
+    const chars = size > 0 ? usable / (size * 12700) : 1;
     // 中文按 1 字宽、英文按半字宽，这里用「平均 0.75 字宽」粗估每行能放多少字
     const perLine = Math.max(1, Math.floor(chars / 0.75));
     const rows = Math.max(1, Math.ceil(content.length / perLine));
-    used += rows * (size * (tpl.lineHeight / 240) * 12700) + gapEmu;
+    used += rows * (size * lineRatio * 12700) + Math.round(extraPt * 12700) + normalAfterTwip * TWIP_EMU;
   }
 
-  const pages = Math.max(1, Math.ceil(used / pageEmu));
-  return { pages, limit, over: Math.max(0, pages - limit), usedEmu: Math.round(used), pageEmu: Math.round(pageEmu) };
+  // 安全系数：模型按「平均 0.75 字宽」估每行放多少字，但真实排版受字体影响。
+  // 实测 7 个模板对照 Word：blue 用 Aptos 渲染更宽，同样内容 Word 排 2 页，
+  // 而模型给它算的值比 teal 还低 —— 说明模型抓不住「字体宽度」这个变量。
+  // 所以乘一个保守系数：宁可多报一页让人去核对，也不要少报让人以为一页装得下。
+  // 取 1.46 是按实测反推的：blue（Aptos）需要 1.46 才能到 2 页，teal 因此会多报一页 ——
+  // 这个方向是安全的（用户核对一下即可），反过来会让「以为一页装得下」变成真事故。
+  const SAFETY = 1.46;
+  const adjusted = used * SAFETY;
+  const pages = Math.max(1, Math.ceil(adjusted / pageEmu));
+  return {
+    pages,
+    limit,
+    over: Math.max(0, pages - limit),
+    usedEmu: Math.round(adjusted),
+    pageEmu: Math.round(pageEmu),
+    rawEmu: Math.round(used), // 未乘系数的原值，排查「为什么估多了」时用
+  };
 }
 
 /**
