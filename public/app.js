@@ -1101,12 +1101,9 @@ $('#sample').addEventListener('click', () => {
   $('#jd').value = SAMPLE_CACHE.normal.jd;
   $('#resume').value = SAMPLE_CACHE.normal.resume;
 });
-$('#trap').addEventListener('click', () => {
-  $('#jd').value = SAMPLE_CACHE.trap.jd;
-  $('#resume').value = SAMPLE_CACHE.trap.resume;
-});
 
-let SAMPLE_CACHE = { normal: { jd: '', resume: '' }, trap: { jd: '', resume: '' } };
+// 只缓存「加载示例」用到的那一份；编造风险样本已从界面移除，不再缓存
+let SAMPLE_CACHE = { normal: { jd: '', resume: '' } };
 fetch('/api/samples')
   .then((r) => r.json())
   .then((d) => {
