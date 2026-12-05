@@ -120,10 +120,16 @@ export function createApp(options = {}) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
+      // 浏览器会自动请求 /favicon.ico；本地工具不提供图标，
+      // 返回 204 而不是 404，免得每次开页面控制台都挂一条红色错误。
+      if (req.method === 'GET' && url.pathname === '/favicon.ico') {
+        res.writeHead(204, { 'cache-control': 'public, max-age=86400' });
+        return res.end();
+      }
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.21.1',
+          version: '1.22.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
