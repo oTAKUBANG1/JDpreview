@@ -696,6 +696,27 @@ tbody tr:hover { background: #fafbfe; }
   width: 28px; height: 28px; object-fit: cover; border-radius: 5px;
   border: 1px solid var(--line); background: #fff;
 }
+/* 「更多」折叠：主路径只留两个按钮，辅助功能收进去。
+   用原生 <details>，不需要 JS，也不会因为脚本没加载就点不开。 */
+.more-tools { position: relative; display: inline-block; }
+.more-tools > summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center;
+  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: #fff; color: var(--muted); font-size: 13px; user-select: none;
+}
+.more-tools > summary::-webkit-details-marker { display: none; }
+.more-tools > summary::after { content: " ▾"; font-size: 10px; }
+.more-tools[open] > summary { color: var(--text); border-color: #cbd2e1; }
+.more-tools-body {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20;
+  display: flex; flex-direction: column; gap: 6px; align-items: stretch;
+  padding: 10px; min-width: 150px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(20, 30, 60, 0.10);
+}
+.more-tools-body button { text-align: left; }
+.more-tools-body .check { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+
 .deck-layout-select {
   font: inherit; font-size: 11.5px; color: var(--muted); background: #fff;
   border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; max-width: 96px;
