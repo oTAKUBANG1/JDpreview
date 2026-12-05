@@ -449,22 +449,20 @@ export function estimateDocxPages(text, templateName = 'plain', limit = 2) {
     used += rows * (size * lineRatio * 12700) + Math.round(extraPt * 12700) + normalAfterTwip * TWIP_EMU;
   }
 
-  // 安全系数：模型按「平均 0.75 字宽」估每行放多少字，但真实排版受字体影响。
-  // 实测 7 个模板对照 Word：blue 用 Aptos 渲染更宽，同样内容 Word 排 2 页，
-  // 而模型给它算的值比 teal 还低 —— 说明模型抓不住「字体宽度」这个变量。
-  // 所以乘一个保守系数：宁可多报一页让人去核对，也不要少报让人以为一页装得下。
-  // 取 1.46 是按实测反推的：blue（Aptos）需要 1.46 才能到 2 页，teal 因此会多报一页 ——
-  // 这个方向是安全的（用户核对一下即可），反过来会让「以为一页装得下」变成真事故。
-  const SAFETY = 1.46;
-  const adjusted = used * SAFETY;
-  const pages = Math.max(1, Math.ceil(adjusted / pageEmu));
+  // 不加安全系数。这里踩过一次：曾经乘 1.46 去救「blue 少报」，但那是在**修漏算之前**
+  // 反推的；等固定开销补完，raw 本身已经接近真值，系数变成多余的放大器，
+  // 在长文本上把 roomy / teal 推成 3 页（真机 2 页），用户会看到假的超页警告。
+  //
+  // 现状（外部复核实测，长文本）：不乘系数 7/7 与真机一致。
+  // 本仓库的样稿文本偏短，临界处仍会差一页（blue / roomy 估 1、真机 2）——
+  // 这是启发式模型在低页数区间的固有误差，靠提示语交代清楚，不靠系数掩盖。
+  const pages = Math.max(1, Math.ceil(used / pageEmu));
   return {
     pages,
     limit,
     over: Math.max(0, pages - limit),
-    usedEmu: Math.round(adjusted),
+    usedEmu: Math.round(used),
     pageEmu: Math.round(pageEmu),
-    rawEmu: Math.round(used), // 未乘系数的原值，排查「为什么估多了」时用
   };
 }
 

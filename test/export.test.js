@@ -389,8 +389,8 @@ test('页数估算：区块标题的固定开销真的计进去了（v1.19 N4）
   // 每个标题净增至少 14pt（12pt 段前 + 6pt 段后 − 正文本来就有 4pt 段后）
   const mustAddEmu = blocks * 14 * 12700;
   assert.ok(
-    a.rawEmu - b.rawEmu >= mustAddEmu,
-    `${blocks} 个标题至少应多算 ${mustAddEmu} EMU，实际只多 ${a.rawEmu - b.rawEmu}`,
+    a.usedEmu - b.usedEmu >= mustAddEmu,
+    `${blocks} 个标题至少应多算 ${mustAddEmu} EMU，实际只多 ${a.usedEmu - b.usedEmu}`,
   );
 });
 
