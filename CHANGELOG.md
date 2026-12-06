@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.22.3] - 2026-12-06 · 补安全响应头 + 防 CSRF + 部署自检
+
+外部复核列的小建议，做完三条。
+
+### Added
+
+**安全响应头**（所有响应）
+
+| 头 | 值 | 挡什么 |
+|---|---|---|
+| `x-content-type-options` | `nosniff` | 浏览器把 JSON 当脚本执行 |
+| `x-frame-options` | `DENY` | 被别的站点 iframe 嵌套（点击劫持） |
+| `referrer-policy` | `no-referrer` | 向外泄露来源地址 |
+| `content-security-policy` | `default-src 'self'; frame-ancestors 'none'; ...` | 外链脚本注入 |
+
+CSP 里保留了 `'unsafe-inline'`：页面有内联 `<script type="module">` 和内联样式，收紧了会白屏。等做了非内联改造再逐步收紧——**先保证功能不坏，再谈加固**。
+
+**`DELETE /api/data` 防 CSRF**
+
+现在要求请求体带 `{"confirm":"清空"}`，否则 400。原因：Basic Auth 挡不住「浏览器自动带凭据」的跨站请求，删除这种不可逆操作需要一道显式确认。前端调用已同步改。
+
+**部署文档加占位符硬校验**
+
+Caddy 那节的 `$2a$14$请替换成你自己的bcrypt哈希` 不是合法 bcrypt。忘了替换会起不来，或者起来了永远登不进（还会以为是证书问题）。文档里加了两道自检：
+
+```bash
+grep -q '请替换' /etc/caddy/Caddyfile && { echo "❌ 占位符还在"; exit 1; }
+caddy validate --config /etc/caddy/Caddyfile
+```
+
+Nginx 那边补了 `.htpasswd` 非空校验。
+
+### Tests
+- 265 用例全绿（263 + 2 条：CSRF 拒绝、安全响应头）。
+- 浏览器端到端复跑全过，确认 CSP 没把现有页面打坏。
+
+### 还没做
+- Dockerfile（现在没有 Dockerfile，`USER node` 无从加起）
+- 多用户数据隔离（三张表没有 user_id，设计见 `docs/DESIGN-多用户隔离.md`）
+
 ## [1.22.2] - 2026-12-06 · 修备份会丢数据 + SIGTERM 收尾
 
 外部复核按「要上公网」的标准审查，指出两个必须处理的问题。都核实并修了。

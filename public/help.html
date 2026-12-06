@@ -375,7 +375,12 @@
         btn.disabled = true;
         out.textContent = '正在清除…';
         try {
-          const res = await fetch('/api/data', { method: 'DELETE' });
+          const res = await fetch('/api/data', {
+            method: 'DELETE',
+            headers: { 'content-type': 'application/json' },
+            // 服务端要求显式确认词，防跨站请求顺手把数据清掉
+            body: JSON.stringify({ confirm: '清空' }),
+          });
           const data = await res.json();
           if (!data.ok) throw new Error(data.error || '清除失败');
           const c = data.cleared || {};

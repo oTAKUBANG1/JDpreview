@@ -595,7 +595,7 @@ test('清除本机数据要把图片一起清掉', async () => {
   const base = `http://127.0.0.1:${app.address().port}`;
   try {
     assert.equal(media.list().length, 1);
-    const res = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    const res = await fetch(`${base}/api/data`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: '清空' }) });
     const data = await res.json();
     assert.equal(data.ok, true);
     assert.equal(data.cleared.media, 1, '要报告清了几张图');

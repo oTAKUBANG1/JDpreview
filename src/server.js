@@ -51,9 +51,27 @@ const MIME = {
 };
 const MAX_BODY = 2 * 1024 * 1024;
 
+/**
+ * 所有响应该带的安全头。
+ *
+ * nosniff：防止浏览器把 JSON 当脚本执行（尤其是有人用旧 IE 时）。
+ * X-Frame-Options：这工具不该被别的站点用 iframe 嵌进去（防点击劫持）。
+ * CSP 这块刻意放宽：页面里有内联 <script type="module">、内联样式、
+ * 以及 blob:/data: 的导入预览，收太紧会直接白屏。等做了非内联改造再收紧。
+ */
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  // 后面跟着 'unsafe-inline' 是为了兼容现有的内联脚本/样式；先保证功能不坏
+  'content-security-policy':
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+};
+
 function json(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body),
     'cache-control': 'no-store',
@@ -100,6 +118,7 @@ async function serveStatic(res, urlPath) {
   try {
     const data = await readFile(filePath);
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'content-type': MIME[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
       'cache-control': 'no-cache',
     });
@@ -129,7 +148,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.22.2',
+          version: '1.22.3',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -359,6 +378,7 @@ export function createApp(options = {}) {
           const found = media.read(id);
           if (!found) return json(res, 404, { ok: false, error: '图片不存在' });
           res.writeHead(200, {
+            'x-content-type-options': 'nosniff',
             'content-type': found.mime,
             'content-length': found.buffer.length,
             // 图片 id 是内容地址，可以长缓存
@@ -371,6 +391,12 @@ export function createApp(options = {}) {
       // —— 清空本机数据（D7）——
       // 界面上写着「数据都存在本机」，那就得给一个真正删掉的入口。
       if (req.method === 'DELETE' && url.pathname === '/api/data') {
+        // 防 CSRF：这种不可逆操作要求请求体里带确认词。
+        // Basic Auth 挡不住「浏览器自动带凭据」的跨站请求，加一道显式确认更稳。
+        const body = await readBody(req).catch(() => ({}));
+        if (String(body?.confirm ?? '') !== '清空') {
+          return json(res, 400, { ok: false, error: '清空数据需要确认：请求体带上 {"confirm":"清空"}' });
+        }
         const cleared = store.clearAll();
         // 图片是另一类用户数据，漏掉它就会出现「用户以为清干净了、图还在盘上」
         cleared.media = media.clearAll();

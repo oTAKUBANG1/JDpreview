@@ -334,7 +334,7 @@ test('DELETE /api/data 清空数据并如实返回删除数量', async () => {
     const before = await (await fetch(`${base}/api/decks`)).json();
     assert.ok(before.items.length >= 1, '清空前应该有演示');
 
-    const res = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    const res = await fetch(`${base}/api/data`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: '清空' }) });
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.ok, true);
@@ -349,11 +349,49 @@ test('DELETE /api/data 清空数据并如实返回删除数量', async () => {
 
 test('DELETE /api/data 可以重复调用（幂等）', async () => {
   await withServer(async (base) => {
-    const first = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    const first = await fetch(`${base}/api/data`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: '清空' }) });
     assert.equal(first.status, 200);
-    const second = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    const second = await fetch(`${base}/api/data`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: '清空' }) });
     assert.equal(second.status, 200);
     const data = await second.json();
     assert.equal(data.cleared.decks, 0, '已经空了，再删就是 0');
+  });
+});
+
+// —— v1.22.3：CSRF 确认 + 安全响应头 ——
+test('DELETE /api/data 不带确认词一律拒绝（防 CSRF）', async () => {
+  await withServer(async (base) => {
+    // 没有 body
+    const noBody = await fetch(`${base}/api/data`, { method: 'DELETE' });
+    assert.equal(noBody.status, 400, '裸 DELETE 必须被拒');
+
+    // confirm 写错
+    const wrong = await fetch(`${base}/api/data`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm: 'delete' }),
+    });
+    assert.equal(wrong.status, 400, '确认词不对必须被拒');
+
+    // 对了才放行
+    const ok = await fetch(`${base}/api/data`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm: '清空' }),
+    });
+    assert.equal(ok.status, 200);
+  });
+});
+
+test('响应带 nosniff / frame-options / CSP', async () => {
+  await withServer(async (base) => {
+    const api = await fetch(`${base}/api/health`);
+    assert.equal(api.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(api.headers.get('x-frame-options'), 'DENY');
+    assert.match(api.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+
+    const page = await fetch(`${base}/resume.html`);
+    assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(page.headers.get('content-security-policy'), '页面也要带 CSP');
   });
 });

@@ -251,7 +251,23 @@ sudo tee /etc/caddy/Caddyfile > /dev/null <<'EOF'
 EOF
 ```
 
-#### A4. 重启
+#### A4. 先自检，再重启
+
+**别直接 reload。** 占位符 `请替换成你自己的bcrypt哈希` 不是合法 bcrypt，
+忘了替换会导致 Caddy 起不来、或者起来了但永远登不进（还会以为是证书问题）。
+
+```bash
+# 硬校验：占位符还在就不许启动
+if grep -q '请替换' /etc/caddy/Caddyfile; then
+  echo "❌ Caddyfile 里还留着占位符，先换成 caddy hash-password 生成的真哈希"
+  exit 1
+fi
+
+# 再校验语法
+caddy validate --config /etc/caddy/Caddyfile
+```
+
+两条都过了再重启：
 
 ```bash
 sudo systemctl reload caddy
@@ -308,7 +324,9 @@ location / {
 ```
 
 ```bash
-sudo nginx -t && sudo systemctl reload nginx
+# 同样先确认密码文件不是空的
+test -s /etc/nginx/.htpasswd && sudo nginx -t && sudo systemctl reload nginx \
+  || echo "❌ .htpasswd 不存在或为空"
 ```
 
 ---
