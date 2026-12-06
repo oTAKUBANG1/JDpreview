@@ -129,7 +129,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.22.1',
+          version: '1.22.2',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -583,7 +583,13 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const port = Number(process.env.PORT ?? 3080);
   const host = DEFAULT_HOST;
-  createApp({ host }).listen(port, host, () => {
+  // 关服务时要能把 sqlite 关干净。WAL 模式下不 close 就退出，
+  // -wal 文件可能留下没 checkpoint 的内容；正常退出能让数据完整落盘。
+  const store = openStore();
+  const media = createMediaStore(process.env.JD_MEDIA ?? 'data/media');
+  const llmConfig = createConfigStore(process.env.JD_LLM_CONFIG ?? 'data/llm.json');
+
+  const server = createApp({ host, store, media, llmConfig }).listen(port, host, () => {
     console.log(`求职材料工作台已启动: http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`);
     if (!isLoopbackHost(host)) {
       // 别让人以为这是「本地工具」：它已经能被别的机器访问，而且没有鉴权
@@ -593,4 +599,26 @@ if (isMain) {
       );
     }
   });
+
+  // systemd stop / Ctrl+C 都会发这个。收尾做三件事：
+  // 停接新连接 → 关数据库（让 WAL 落盘）→ 退出。
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`收到 ${signal}，正在关闭…`);
+    server.close(() => {
+      try {
+        store.close();
+      } catch {
+        /* 已经关了就不管 */
+      }
+      console.log('已关闭');
+      process.exit(0);
+    });
+    // 兜底：10 秒还没关完就强制退出，别让 systemd 一直等
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }

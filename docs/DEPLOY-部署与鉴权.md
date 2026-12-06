@@ -20,7 +20,16 @@
 
 **你说「等域名过备案」，说明走的是大陆地域。那备案号下来之前不要开 80/443。**
 
-### ② 这个工具没有任何鉴权
+### ② 这个工具是给「单人」设计的，不是多用户系统
+
+三张表（`jds` / `resume_versions` / `decks`）**都没有 user_id**，所以：
+
+- 只有一个「默认用户」，没有账号体系
+- **加再多密码也做不到数据隔离** —— 所有登录的人看到的是同一份数据
+
+所以定位只能是：**单人使用，或完全互信的小圈子共用**（比如你和家人，彼此不介意看到对方简历）。如果要做多人各自独立的简历库，那是改数据模型的事，不是加个登录页能解决的。
+
+### ③ 这个工具没有任何鉴权
 
 服务代码里没有登录，所有接口都开放。放公网后任何人知道地址就能：
 
@@ -30,7 +39,7 @@
 
 **所以必须由反向代理挡一层**。这是本方案的核心，不是可选项。
 
-### ③ 数据在哪
+### ④ 数据在哪
 
 | 路径 | 内容 |
 |---|---|
@@ -371,14 +380,46 @@ curl -s -m 3 http://你的服务器IP:3080/api/health
 
 ### 备份数据
 
+**⛔ 不要 `cp data/jdpool.sqlite`。**
+
+这个库开了 WAL 模式：新数据先写进 `jdpool.sqlite-wal`，主库文件可能还是空的。实测本机库主库 20KB、WAL 659KB，只复制主库会得到**表都不存在**的残缺库（`resume_versions` / `decks` 直接没有），而且恢复时不报错。
+
+正确做法用项目自带的脚本：
+
 ```bash
-# 每天凌晨备份到 /home/jd/backup
+cd /home/jd/app
+node scripts/backup.mjs /home/jd/backup
+```
+
+它会用 `VACUUM INTO` 生成一份**完整独立**的库（含 WAL 里没落盘的内容），并自检三张表的行数。
+
+配成每天自动：
+
+```bash
 sudo -u jd crontab -e
-# 加一行：
-0 3 * * * tar czf /home/jd/backup/data-$(date +\%F).tgz -C /home/jd/app data && find /home/jd/backup -name 'data-*.tgz' -mtime +14 -delete
+# 加这两行：
+0 3 * * * cd /home/jd/app && node scripts/backup.mjs /home/jd/backup >> /home/jd/backup/backup.log 2>&1
+30 3 * * * find /home/jd/backup -name 'jdpool-*.sqlite' -mtime +14 -delete
+```
+
+**图片要另外拷**：配图在 `data/media/`，不在 sqlite 里。
+
+```bash
+# 加进同一条 cron：
+0 3 * * * tar czf /home/jd/backup/media-$(date +\%F).tgz -C /home/jd/app/data media
 ```
 
 **注意**：`data/llm.json` 里有明文 API Key，备份文件别传到公共地方。
+
+### 恢复
+
+```bash
+sudo systemctl stop jdpreview
+sudo -u jd cp /home/jd/backup/jdpool-2026-12-06_03-00-00.sqlite /home/jd/app/data/jdpool.sqlite
+# 删掉旧的 WAL/SHM，否则会和恢复的库对不上
+sudo -u jd rm -f /home/jd/app/data/jdpool.sqlite-wal /home/jd/app/data/jdpool.sqlite-shm
+sudo systemctl start jdpreview
+```
 
 ### 更新代码
 
