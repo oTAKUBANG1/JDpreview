@@ -82,7 +82,10 @@ function json(res, status, payload) {
 // 导出文件：中文文件名走 filename*，不然 Windows 上下载会变成乱码
 function attachment(res, buf, filename, mime) {
   const ascii = filename.replace(/[^\x20-\x7e]/g, '_');
+  // 附件响应也要套同一套安全头。之前这里只带了 nosniff，
+  // 同一个响应对象却有两套标准 —— 这种不一致迟早出事。
   res.writeHead(200, {
+    ...SECURITY_HEADERS,
     'content-type': mime,
     'content-length': buf.length,
     'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
@@ -148,7 +151,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.22.3',
+          version: '1.22.4',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),

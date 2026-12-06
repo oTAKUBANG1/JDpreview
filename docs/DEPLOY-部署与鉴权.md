@@ -378,6 +378,35 @@ curl -s -m 3 http://你的服务器IP:3080/api/health
 
 ---
 
+## 七·五、安全头的真实防护边界（别误读）
+
+应用层带上了这几个头，但**它们各自能挡什么、不能挡什么，要说清楚**：
+
+| 头 | 真实作用 | 挡不住什么 |
+|---|---|---|
+| `X-Content-Type-Options: nosniff` | 防止浏览器把 JSON/文本当脚本执行 | 真正的 XSS |
+| `X-Frame-Options: DENY` | **有效**：别的站点不能用 iframe 嵌你的页面（防点击劫持） | 直接访问 |
+| `Referrer-Policy: no-referrer` | 跳转到外部站点时不留来源地址 | —— |
+| `Content-Security-Policy` | `default-src 'self'` + `connect-src 'self'`：**能挡住把数据外传到第三方域名**；`frame-ancestors 'none'`：**有效**防嵌入 | **XSS** |
+
+### ⚠️ 关于 CSP 里那个 `'unsafe-inline'`
+
+页面里有内联 `<script type="module">` 和内联样式，所以 `script-src` 必须带 `'unsafe-inline'`。
+
+**这意味着 CSP 目前基本挡不住 XSS** —— 一旦有人能往页面注入脚本，`unsafe-inline` 就放行了。
+
+**现在真正在起作用的是三条**：
+
+1. `connect-src 'self'` —— 注入的脚本**没法把数据发到外部域名**
+2. `frame-ancestors 'none'` / `X-Frame-Options: DENY` —— 防嵌套点击劫持
+3. `default-src 'self'` —— 加载不到外部的脚本/图片/框架
+
+**别把「有 CSP」当成「防住 XSS」**。要真正防 XSS，得先把内联脚本改成外部文件（去掉 `'unsafe-inline'`），那是十几处改动的活，不是配置问题。
+
+好消息是：这工具**没有用户间的内容共享**（每人只填自己的简历/JD），XSS 的攻击面主要来自「攻击者能让你粘贴恶意内容」，而纯文本渲染本来就不执行脚本。
+
+---
+
 ## 八、上线检查清单
 
 打勾再上线：
@@ -388,6 +417,8 @@ curl -s -m 3 http://你的服务器IP:3080/api/health
 - [ ] HTTPS 生效，浏览器有小锁
 - [ ] 打开首页弹账号密码框，输对能进
 - [ ] **未认证访问返回 401**
+- [ ] 响应头齐全：`curl -sI https://域名/ | grep -i "x-frame\|content-security"`
+- [ ] `data/users.json` 在 `.gitignore` 覆盖范围内（该文件以后才会有，但别把它挪出 `data/`）
 - [ ] 页面底部有备案号（备案下来后）
 - [ ] `data/` 目录已备份（sqlite + media + llm.json）
 - [ ] 知道怎么看日志：`sudo journalctl -u jdpreview -f`

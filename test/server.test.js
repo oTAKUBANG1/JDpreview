@@ -395,3 +395,17 @@ test('响应带 nosniff / frame-options / CSP', async () => {
     assert.ok(page.headers.get('content-security-policy'), '页面也要带 CSP');
   });
 });
+
+test('导出附件也带统一安全头（同一响应对象不能两套标准）', async () => {
+  await withServer(async (base) => {
+    const res = await fetch(`${base}/api/export/docx?template=plain`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '张三\n手机：13800000000\n\n## 教育背景\n示例大学 2016-2020' }),
+    });
+    assert.equal(res.status, 200, '导出应成功');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY', '附件也要防 iframe 嵌套');
+    assert.ok(res.headers.get('content-security-policy'), '附件也要带 CSP');
+  });
+});
