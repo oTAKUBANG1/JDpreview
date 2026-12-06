@@ -15,6 +15,7 @@ import './render-consistency.test.js';
 import './frontend.test.js';
 import './llm.test.js';
 import './e2e.test.js';
+import './isolation.test.js';
 import './gate.test.js';
 import './pipeline.test.js';
 import './server.test.js';

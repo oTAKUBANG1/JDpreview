@@ -95,6 +95,7 @@ decisions 口径（改这块先读）：`term`/`order` **缺省=采纳**；`phra
 27c. **「给了数据」和「让系统决定」要能区分**：样稿写了 `layout: two-col`，但 `layoutMode` 默认 auto，inferLayout 把空要点推成 bullet-list，显式版式被静默忽略（v1.9 QA 的 P1）。默认值应该是「给了明确意图就照做，没给才推断」。
 27s. **「小圈子共用」不等于多用户**：三张表没有 user_id，加再多密码也做不到数据隔离。做产品定位时，「谁能用」和「数据是否隔离」是两件事，别混着说。
 27p. **WPS 的 COM 会伪装成 Office**：`KWps/KWPP.Application` 的 `Name` 报 `Microsoft Word/PowerPoint`，只看 Name 会以为在测 Office —— **靠 `Path` 判断**（`D:\WPS\...\office6`）。另外 `Presentations.Open` 只吃单参数，传 Office 的四参数会让进程崩（0x800706BA）；WPS 文字的 Document 没有 `Visible` 属性。
+27t. **必填参数是防漏改最有效的手段**：把 ownerId 做成必填后，`assertOwner` 立刻揪出 `src/recommend.js` 里一个连 grep 都容易漏的调用点。默认值会把「忘了传」变成「读写所有人数据」，必填则直接炸。
 27r. **WAL 模式下 `cp` 主库等于备份了一个空库**：SQLite 开了 WAL，新数据先进 `-wal` 文件，主库可能还是旧的。实测主库 20KB / WAL 659KB，只复制主库 → 表都不存在，恢复时还不报错。**备份要用 `VACUUM INTO`**（scripts/backup.mjs 已实现并自检）。
 27q. **PowerShell 脚本存 UTF-8 要带 BOM**：5.1 按 GBK 读无 BOM 文件会把中文字符串截断，报「字符串缺少终止符」。
 27o. **校准数据的时间点**：同一个问题（N4 页数估算）我错了两次——先说 124pt≈1.5 页（实际 0.17 页），修完漏算后又用「修之前」的偏差加了个 1.46 系数。修后 blue 的 raw 已是 1.32 页本就该报 2 页，系数成了放大器，把 roomy/teal 推成假的 3 页。**拿旧地图找新路，越修越错**。

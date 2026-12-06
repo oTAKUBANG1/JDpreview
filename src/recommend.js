@@ -51,8 +51,9 @@ export function scoreJdAgainstResume(row, resumeText, now = new Date()) {
   };
 }
 
-export function recommendJobs(store, resumeText, { limit = 3, now = new Date(), activeDays = 30 } = {}) {
-  const rows = store.listActive({ days: activeDays, now, limit: 300 });
+// ownerId 必填：岗位池是每人一份，漏传会让 A 看到 B 贴过的 JD。
+export function recommendJobs(store, resumeText, { ownerId, limit = 3, now = new Date(), activeDays = 30 } = {}) {
+  const rows = store.listActive({ ownerId, days: activeDays, now, limit: 300 });
   const poolSize = rows.length;
   const hardFailed = [];
   const scored = [];

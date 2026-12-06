@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { inflateRawSync } from 'node:zlib';
 import { buildDocx, estimateDocxPages, splitIntoSections, sidebarBody, getDocxTemplate } from '../src/export/docx.js';
 import { buildPptx } from '../src/export/pptx.js';
-import { openStore } from '../src/store.js';
+import { openStore, DEFAULT_OWNER } from '../src/store.js';
 import { createApp } from '../src/server.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
 import { readZipEntries } from './zipreader.js';
@@ -53,6 +53,7 @@ test('DOCX：XML 特殊字符被转义，不会破坏文档', () => {
 test('版本库：保存 / 列出 / 读取 / 删除闭环', () => {
   const store = openStore(':memory:');
   const saved = store.saveVersion({
+    ownerId: DEFAULT_OWNER,
     label: 'AI 产品经理 · 投递版',
     jdTitle: 'AI 产品经理',
     strictness: 'balanced',
@@ -63,25 +64,25 @@ test('版本库：保存 / 列出 / 读取 / 删除闭环', () => {
     ledger: [{ change_id: 'C01' }],
   });
   assert.ok(saved.id > 0);
-  assert.equal(store.countVersions(), 1);
+  assert.equal(store.countVersions({ ownerId: DEFAULT_OWNER }), 1);
 
-  const list = store.listVersions();
+  const list = store.listVersions({ ownerId: DEFAULT_OWNER });
   assert.equal(list.length, 1);
   assert.equal(list[0].label, 'AI 产品经理 · 投递版');
   assert.ok(list[0].chars > 0);
 
-  const row = store.getVersion(saved.id);
+  const row = store.getVersion({ ownerId: DEFAULT_OWNER, id: saved.id });
   assert.equal(row.decisions.term.C01, 'reject');
   assert.equal(row.gate.verdict, 'PASS');
 
-  assert.equal(store.deleteVersion(saved.id), true);
-  assert.equal(store.getVersion(saved.id), null);
-  assert.equal(store.countVersions(), 0);
+  assert.equal(store.deleteVersion({ ownerId: DEFAULT_OWNER, id: saved.id }), true);
+  assert.equal(store.getVersion({ ownerId: DEFAULT_OWNER, id: saved.id }), null);
+  assert.equal(store.countVersions({ ownerId: DEFAULT_OWNER }), 0);
 });
 
 test('版本库：删除不存在的版本返回 false，不抛', () => {
   const store = openStore(':memory:');
-  assert.equal(store.deleteVersion(999), false);
+  assert.equal(store.deleteVersion({ ownerId: DEFAULT_OWNER, id: 999 }), false);
 });
 
 async function withServer(fn, options = {}) {

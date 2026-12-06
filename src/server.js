@@ -16,7 +16,7 @@ import { palette, SLIDE_SIZE } from './deck/design/tokens.js';
 import { fitBox } from './deck/design/fit.js';
 import { buildDiff, attributeRemovals } from './engine/diff.js';
 import { fetchPage } from './fetcher.js';
-import { openStore } from './store.js';
+import { openStore, DEFAULT_OWNER } from './store.js';
 import { createMediaStore, MAX_BYTES, ALLOWED_MIME } from './media.js';
 import { createLlm, isUsable } from './llm/index.js';
 import { createConfigStore } from './llm/config.js';
@@ -131,6 +131,20 @@ async function serveStatic(res, urlPath) {
   }
 }
 
+/**
+ * 当前请求的归属用户。
+ *
+ * 第 1 步（本版）：固定返回默认用户 —— 行为和 v1.22 完全一样，只是数据行多了 owner_id。
+ * 第 2 步才会从反向代理传来的 `X-Remote-User` 取，并加两条硬约束：
+ *   - 绑定非回环地址时忽略该头（那样它可被伪造），回退默认并打告警
+ *   - 值必须过 OWNER_RE 白名单才能用（它会拼进 media 路径）
+ *
+ * 单独抽成函数就是为了让第 2 步只改这一处，不用再走一遍所有调用点。
+ */
+function currentOwner(_req) {
+  return DEFAULT_OWNER;
+}
+
 export function createApp(options = {}) {
   const store = options.store ?? openStore();
   // 图片走独立目录：它不是「记录」，是文件；和 sqlite 放一起备份/迁移都别扭
@@ -151,7 +165,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.22.4',
+          version: '1.23.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
@@ -175,10 +189,10 @@ export function createApp(options = {}) {
         }
       }
       if (req.method === 'GET' && url.pathname === '/api/jds') {
-        const rows = store.listActive({ limit: 20 });
+        const rows = store.listActive({ ownerId: currentOwner(req), limit: 20 });
         return json(res, 200, {
           ok: true,
-          total: store.count(),
+          total: store.count({ ownerId: currentOwner(req) }),
           items: rows.map((r) => ({
             id: r.id,
             title: JSON.parse(r.jd_json).role_summary?.title ?? r.title,
@@ -203,7 +217,7 @@ export function createApp(options = {}) {
         const resumeText = String(body.resume_text ?? '');
         if (!resumeText.trim()) return json(res, 422, { ok: false, error: '请先填写简历原文' });
         const limit = Math.max(1, Math.min(6, Number(body.limit ?? 3)));
-        const result = recommendJobs(store, resumeText, { limit });
+        const result = recommendJobs(store, resumeText, { ownerId: currentOwner(req), limit });
         return json(res, 200, { ok: true, ...result });
       }
       if (req.method === 'POST' && url.pathname === '/api/analyze') {
@@ -221,7 +235,7 @@ export function createApp(options = {}) {
         // JD 匿名入池，供其他成员推荐使用；save_jd=false 时完全不落库
         if (result.ok && body.save_jd !== false) {
           try {
-            result.jd_id = store.upsertJd({ text: String(body.jd_text ?? ''), jdJson: result.jd_json }).id;
+            result.jd_id = store.upsertJd({ ownerId: currentOwner(req), text: String(body.jd_text ?? ''), jdJson: result.jd_json }).id;
           } catch {
             result.jd_id = null;
           }
@@ -400,7 +414,7 @@ export function createApp(options = {}) {
         if (String(body?.confirm ?? '') !== '清空') {
           return json(res, 400, { ok: false, error: '清空数据需要确认：请求体带上 {"confirm":"清空"}' });
         }
-        const cleared = store.clearAll();
+        const cleared = store.clearAll({ ownerId: currentOwner(req) });
         // 图片是另一类用户数据，漏掉它就会出现「用户以为清干净了、图还在盘上」
         cleared.media = media.clearAll();
         return json(res, 200, { ok: true, cleared });
@@ -422,8 +436,8 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/versions') {
         return json(res, 200, {
           ok: true,
-          total: store.countVersions(),
-          items: store.listVersions({ limit: 50 }),
+          total: store.countVersions({ ownerId: currentOwner(req) }),
+          items: store.listVersions({ ownerId: currentOwner(req), limit: 50 }),
         });
       }
       if (req.method === 'POST' && url.pathname === '/api/versions') {
@@ -431,6 +445,7 @@ export function createApp(options = {}) {
         const rewritten = String(body.rewritten_text ?? '');
         if (!rewritten.trim()) return json(res, 422, { ok: false, error: '没有可保存的简历内容' });
         const saved = store.saveVersion({
+          ownerId: currentOwner(req),
           label: String(body.label ?? ''),
           jdId: body.jd_id ?? null,
           jdTitle: String(body.jd_title ?? ''),
@@ -446,7 +461,7 @@ export function createApp(options = {}) {
       const versionMatch = url.pathname.match(/^\/api\/versions\/(\d+)(\/(docx|diff))?$/);
       if (versionMatch) {
         const id = Number(versionMatch[1]);
-        const row = store.getVersion(id);
+        const row = store.getVersion({ ownerId: currentOwner(req), id });
         if (!row) return json(res, 404, { ok: false, error: '版本不存在' });
 
         // —— 版本差异：只读对比，不改稿 ——
@@ -458,7 +473,7 @@ export function createApp(options = {}) {
           let beforeLabel = '原始简历';
           let beforeLedger = [];
           if (against !== 'raw') {
-            const other = store.getVersion(Number(against));
+            const other = store.getVersion({ ownerId: currentOwner(req), id: Number(against) });
             if (!other) return json(res, 404, { ok: false, error: '用于对比的版本不存在' });
             beforeText = other.rewritten_text;
             beforeLabel = other.label;
@@ -493,7 +508,7 @@ export function createApp(options = {}) {
         }
         if (req.method === 'GET') return json(res, 200, { ok: true, version: row });
         if (req.method === 'DELETE') {
-          store.deleteVersion(id);
+          store.deleteVersion({ ownerId: currentOwner(req), id });
           return json(res, 200, { ok: true, deleted: id });
         }
       }
@@ -544,13 +559,13 @@ export function createApp(options = {}) {
         return json(res, 200, { ok: true, size, pages, total: pages.length });
       }
       if (req.method === 'GET' && url.pathname === '/api/decks') {
-        return json(res, 200, { ok: true, total: store.countDecks(), items: store.listDecks({ limit: 50 }) });
+        return json(res, 200, { ok: true, total: store.countDecks({ ownerId: currentOwner(req) }), items: store.listDecks({ ownerId: currentOwner(req), limit: 50 }) });
       }
       if (req.method === 'POST' && url.pathname === '/api/decks') {
         const body = await readBody(req);
         const deck = normalizeDeck(body.outline ?? {});
         if (!deck.total_pages) return json(res, 422, { ok: false, error: '大纲里还没有页面，存不了' });
-        const saved = store.saveDeck({ outline: deck, materialText: String(body.material_text ?? '') });
+        const saved = store.saveDeck({ ownerId: currentOwner(req), outline: deck, materialText: String(body.material_text ?? '') });
         return json(res, 200, { ok: true, ...saved, deck });
       }
       // 未保存也能导：导出按提交上来的大纲走，避免「先存再导」多一步
@@ -565,7 +580,7 @@ export function createApp(options = {}) {
       const deckMatch = url.pathname.match(/^\/api\/decks\/(\d+)(\/pptx)?$/);
       if (deckMatch) {
         const id = Number(deckMatch[1]);
-        const row = store.getDeck(id);
+        const row = store.getDeck({ ownerId: currentOwner(req), id });
         if (!row) return json(res, 404, { ok: false, error: '演示不存在' });
         if (req.method === 'GET' && deckMatch[2]) {
           const deck = normalizeDeck(row.outline ?? {});
@@ -577,14 +592,14 @@ export function createApp(options = {}) {
         if (req.method === 'PUT') {
           const body = await readBody(req);
           const deck = normalizeDeck(body.outline ?? row.outline ?? {});
-          const ok = store.updateDeck(id, {
+          const ok = store.updateDeck({ ownerId: currentOwner(req), id,
             outline: deck,
             materialText: body.material_text ?? row.material_text ?? '',
           });
           return json(res, ok ? 200 : 404, ok ? { ok: true, id, deck } : { ok: false, error: '演示不存在' });
         }
         if (req.method === 'DELETE') {
-          store.deleteDeck(id);
+          store.deleteDeck({ ownerId: currentOwner(req), id });
           return json(res, 200, { ok: true, deleted: id });
         }
       }
@@ -593,7 +608,7 @@ export function createApp(options = {}) {
       const jdMatch = url.pathname.match(/^\/api\/jds\/(\d+)$/);
       if (jdMatch && req.method === 'DELETE') {
         const id = Number(jdMatch[1]);
-        const ok = store.deleteJd(id);
+        const ok = store.deleteJd({ ownerId: currentOwner(req), id });
         return json(res, ok ? 200 : 404, ok ? { ok: true, deleted: id } : { ok: false, error: '记录不存在' });
       }
 

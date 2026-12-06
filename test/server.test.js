@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createApp, isLoopbackHost } from '../src/server.js';
-import { openStore } from '../src/store.js';
+import { openStore, DEFAULT_OWNER } from '../src/store.js';
 import { parseJD } from '../src/engine/jdParse.js';
 import { SAMPLE_JD, SAMPLE_RESUME } from '../src/samples.js';
 
@@ -202,7 +202,7 @@ test('关闭入池开关后不落库', async () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jd_text: SAMPLE_JD, resume_text: SAMPLE_RESUME, save_jd: false }),
       });
-      assert.equal(store.count(), 0);
+      assert.equal(store.count({ ownerId: DEFAULT_OWNER }), 0);
     },
     { store },
   );
