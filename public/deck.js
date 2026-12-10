@@ -3,7 +3,6 @@
 
 import { mediaStillReferenced, fitSize, outputMime, PHOTO_MAX_SIDE, SHOT_MAX_SIDE } from '/media-utils.js';
 import { fileToText } from './importers.js';
-import { applyRuntime } from './runtime.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -911,6 +910,5 @@ function applyHandoff() {
   if (deckParam) openDeck(Number(deckParam));
 }
 
-applyRuntime();
 restoreDrafts();
 applyHandoff();

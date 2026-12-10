@@ -2,7 +2,6 @@ const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 import { fileToText } from './importers.js';
-import { applyRuntime } from './runtime.js';
 
 let current = null;
 // 逐条决定：term/order 里存 'reject' 表示拒绝，缺省即采纳；overrides 存用户手改的整行文本
@@ -1194,7 +1193,6 @@ function applyHandoff() {
   }
 }
 
-applyRuntime();
 restoreDrafts();
 applyHandoff();
 

@@ -1,7 +1,6 @@
 // 项目总览：把本机已保存的简历版本和 PPT 演示并排列出来，点进去就是对应工作区。
 // 只读聚合，不复制任何业务逻辑——列表里的每条都来自它自己的表。
 
-import { applyRuntime } from './runtime.js';
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) =>
@@ -71,5 +70,4 @@ async function loadRecent() {
 
 $('#refreshHome').addEventListener('click', loadRecent);
 
-applyRuntime();
 loadRecent();

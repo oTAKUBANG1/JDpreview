@@ -18,10 +18,6 @@
           <a class="nav" href="/pdf.html"><span>▧</span>PDF 材料</a>
           <a class="nav on" href="/help.html"><span>?</span>使用说明</a>
         </nav>
-        <div class="privacy" data-runtime>
-          <b>⌑ 隐私与本机数据</b>
-          全部数据存在本机 <code>data/jdpool.sqlite</code>，不加密、不上传。
-        </div>
       </aside>
 
       <main class="main">
@@ -35,7 +31,6 @@
             <h1>使用说明</h1>
             <div class="muted">三条流程怎么走、每个按钮干什么、哪些做不到。看完还有疑问就说明这里写得不够清楚。</div>
           </div>
-          <span class="demo" data-runtime-badge>正在确认运行位置…</span>
         </div>
 
         <article class="card">
@@ -235,8 +230,6 @@
     </div>
 
     <script type="module">
-      import { applyRuntime } from '/runtime.js';
-      applyRuntime();
 
       // —— 模型配置 ——
       const $ = (sel) => document.querySelector(sel);

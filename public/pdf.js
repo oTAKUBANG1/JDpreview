@@ -3,7 +3,6 @@
 // 送往工作区用 sessionStorage 传递（同源、同标签页内生效），不落库、不发服务端。
 
 import { fileToText } from './importers.js';
-import { applyRuntime } from './runtime.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -107,4 +106,3 @@ drop.addEventListener('drop', async (e) => {
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
 
-applyRuntime();

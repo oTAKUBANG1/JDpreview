@@ -43,9 +43,11 @@ test('健康检查与页面可访问', async () => {
     const homeHtml = await home.text();
     assert.match(homeHtml, /项目总览/);
     assert.match(homeHtml, /求职材料工作台/);
-    // 文案不许写死：必须留一个给 runtime.js 填的位
-    assert.match(homeHtml, /data-runtime-badge/);
+    // 徽标和「隐私与本机数据」左卡片已按用户要求删掉；
+    // 但「本地运行」这类写死的运行位置文案也不许回来（部署到服务器上就是假的）
+    assert.doesNotMatch(homeHtml, /data-runtime-badge/, '运行位置徽标已移除');
     assert.doesNotMatch(homeHtml, /本地运行 · 数据不出机器/, '写死的「本地运行」文案必须去掉');
+    assert.doesNotMatch(homeHtml, /服务默认只监听 127\.0\.0\.1/, '部署运维建议不该出现在用户页面');
     for (const href of ['/resume.html', '/deck.html', '/pdf.html']) {
       assert.ok(homeHtml.includes(`href="${href}"`), `总览侧栏缺少 ${href}`);
     }
@@ -55,7 +57,7 @@ test('健康检查与页面可访问', async () => {
     const resumeHtml = await resume.text();
     assert.match(resumeHtml, /简历优化/);
     assert.match(resumeHtml, /id="jd"/);
-    assert.match(resumeHtml, /data-runtime/);
+    assert.doesNotMatch(resumeHtml, /data-runtime/, '左卡片已移除');
 
     for (const name of ['/deck.html', '/pdf.html']) {
       const res = await fetch(`${base}${name}`);
@@ -67,7 +69,8 @@ test('健康检查与页面可访问', async () => {
     assert.equal(css.status, 200);
     assert.match(css.headers.get('content-type'), /text\/css/);
 
-    for (const js of ['/home.js', '/pdf.js', '/app.js', '/deck.js', '/runtime.js']) {
+    // runtime.js 已删除（运行位置徽标和左卡片按用户要求去掉）
+    for (const js of ['/home.js', '/pdf.js', '/app.js', '/deck.js']) {
       const res = await fetch(`${base}${js}`);
       assert.equal(res.status, 200, `${js} 取不到`);
       assert.match(res.headers.get('content-type'), /javascript/);
