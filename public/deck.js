@@ -489,7 +489,7 @@ async function loadList() {
     const data = await (await fetch('/api/decks')).json();
     const panel = $('#deckListPanel');
     panel.hidden = false;
-    $('#deckListNote').textContent = `共 ${data.total} 份 · 存在本机 data/jdpool.sqlite`;
+    $('#deckListNote').textContent = `共 ${data.total} 份`;
     $('#deckList').innerHTML =
       (data.items || [])
         .map(

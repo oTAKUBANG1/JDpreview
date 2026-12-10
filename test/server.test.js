@@ -465,3 +465,17 @@ test('备案号：HTML 特殊字符要转义（配置值也是外部输入）', 
     else process.env.ICP_LICENSE = before;
   }
 });
+
+// —— v1.23.4：用户页面不许出现内部实现细节 ——
+test('用户页面不暴露内部路径和运行细节', async () => {
+  await withServer(async (base) => {
+    for (const page of ['/', '/resume.html', '/deck.html', '/pdf.html', '/help.html']) {
+      const html = await (await fetch(`${base}${page}`)).text();
+      assert.doesNotMatch(html, /jdpool\.sqlite/, `${page} 不该出现数据库文件名`);
+      assert.doesNotMatch(html, /127\.0\.0\.1/, `${page} 不该出现监听地址`);
+      assert.doesNotMatch(html, /事实核对过/, `${page} 不该有自封的「事实核对过」标签`);
+      // 「一键清空还没做」是错的 —— 早就做了，入口在使用说明页底部
+      assert.doesNotMatch(html, /一键清空还没做|整库清空要停服务/, `${page} 不该有关于清空功能的错误说法`);
+    }
+  });
+});

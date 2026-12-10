@@ -825,7 +825,7 @@ async function loadVersions() {
     const data = await (await fetch('/api/versions')).json();
     const panel = $('#versions-panel');
     panel.hidden = false;
-    $('#versionsNote').textContent = `共 ${data.total} 个版本 · 存在本机 data/jdpool.sqlite`;
+    $('#versionsNote').textContent = `共 ${data.total} 个版本`;
     versionCache = data.items || [];
     $('#versionList').innerHTML =
       (data.items || [])
