@@ -364,6 +364,42 @@ curl -s -m 3 http://你的服务器IP:3080/api/health
 
 ---
 
+## 六·五、备选路线：Docker + Caddy（项目已自带）
+
+仓库里本来就有 `Dockerfile` / `compose.yaml` / `Caddyfile`，走这条路比裸机装 Node 更省事。
+
+**为什么这条路线更稳**：`Dockerfile` 用的是 `node:22-alpine`，而系统源里的 Node 20 **跑不了**这个项目
+（`node:sqlite` 要 Node ≥ 22）。用容器就不用管宿主机版本。
+
+```bash
+# 宿主机只装 Docker，不装 Node
+git clone <repo> /opt/jdpreview
+mkdir -p /opt/jdpreview-deploy
+
+# 1. 生成口令哈希
+docker run --rm caddy:2 caddy hash-password --plaintext '你的密码'
+
+# 2. 写 Caddyfile（把域名和哈希换成自己的）
+#    注意：Caddyfile 在仓库里是模板，basic_auth 那行是占位符，直接 cp 会起不来
+#    —— 部署前务必：
+grep -q '请替换' /path/to/Caddyfile && { echo "❌ 占位符还在"; exit 1; }
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 \
+  caddy validate --config /etc/caddy/Caddyfile
+
+# 3. 起服务（app 绑容器内 0.0.0.0，宿主机只暴露 127.0.0.1:3080）
+docker compose up -d
+
+# 4. 验证
+curl -s -o /dev/null -w "%{http_code}\n" https://你的域名/          # 401
+curl -s -o /dev/null -w "%{http_code}\n" -u 用户名:密码 https://你的域名/   # 200
+```
+
+**容器内的一个坑**：`HOST` 必须是 `0.0.0.0`。如果按「只绑本机」的直觉设成 `127.0.0.1`，
+端口映射会连不进来（映射打的是容器 eth0，不是 loopback）。对外安全靠宿主机的
+`127.0.0.1:3080:3080`，不靠容器内的绑定。
+
+---
+
 ## 七、备案号（已实现，配环境变量即可）
 
 工信部要求：**网站首页底部中间位置**放置备案号，并链接到 `http://beian.miit.gov.cn/`。
