@@ -74,7 +74,7 @@
           <div class="cardhead"><h2>数据与隐私</h2><span class="tag">事实核对过</span></div>
           <div class="item">
             <b>存在哪</b>
-            <p>简历版本（含<b>简历原文</b>）、JD 池、PPT 演示都存在本机 <code>data/jdpool.sqlite</code>；导出的 DOCX / PPTX / PDF 在你的下载目录。服务只监听 127.0.0.1，没有鉴权，别把它暴露到公网。</p>
+            <p>简历版本（含<b>简历原文</b>）、JD 池、PPT 演示都存在本机 <code>data/jdpool.sqlite</code>；导出的 DOCX / PPTX / PDF 在你的下载目录。服务默认只监听 127.0.0.1。如果部署到公网，请在反向代理上加鉴权和 HTTPS —— 应用自身不做登录。</p>
           </div>
           <div class="item">
             <b>会不会发出去</b>
@@ -87,7 +87,7 @@
         </article>
 
         <footer>
-          <span>缺失不编造 · 改动可溯源 · 本地运行</span>
+          <span>缺失不编造 · 改动可溯源 · 自托管</span>
           <span>v1.3 · 总览 / 简历 / PPT / PDF</span>
           <div class="icp-slot" data-icp></div>
         </footer>

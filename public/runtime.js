@@ -44,14 +44,21 @@ export function runtimeBadge(rt) {
 }
 
 export function runtimeNote(rt) {
+  // 应用自己不掌握「有没有鉴权」——那是反向代理的事，这里不能瞎断言。
+  // 但 HTTPS 可以从 location.protocol 看出来，所以分两句说。
+  const https = typeof location !== 'undefined' && location.protocol === 'https:';
   if (rt.remoteClient) {
     return `<b>⌑ 你正在远程访问</b>
       数据存在运行服务的这台机器上（监听 <code>${esc(rt.bind)}</code>），<b>不在你本地</b>。
-      服务没有鉴权、没有 HTTPS，请只在可信网络里用。`;
+      ${
+        https
+          ? '当前是 <b>HTTPS</b> 访问。访问控制由反向代理负责（应用自身不做登录）——确认代理那层已经开了口令或 IP 白名单。'
+          : '<b>当前不是 HTTPS</b>。对外暴露前请在反向代理上补 HTTPS 和访问控制——应用自身不做登录。'
+      }`;
   }
   if (!rt.localOnly) {
     return `<b>⌑ 正在监听 ${esc(rt.bind)}</b>
-      别的机器可以连进来，而服务没有鉴权、没有 HTTPS。
+      别的机器可以连进来。应用自身不做登录，访问控制要靠反向代理或防火墙。
       数据仍在这台机器的 <code>data/jdpool.sqlite</code>（不加密）。
       对外暴露前请先补鉴权，或改回 <code>HOST=127.0.0.1</code>。`;
   }
