@@ -479,3 +479,58 @@ test('用户页面不暴露内部路径和运行细节', async () => {
     }
   });
 });
+
+// —— v1.24.0：公安联网备案号 ——
+test('公安备案号：没配不显示，配了注入并链接到平台', async () => {
+  const beforeIcp = process.env.ICP_LICENSE;
+  const beforeMps = process.env.MPS_BEIAN;
+  process.env.ICP_LICENSE = '琼ICP备2026017814号';
+  delete process.env.MPS_BEIAN;
+  try {
+    await withServer(async (base) => {
+      let html = await (await fetch(`${base}/`)).text();
+      assert.equal(html.includes('beian.mps.gov.cn'), false, '没配就不该出现公安备案链接');
+      assert.ok(html.includes('data-mps'), '占位还在（CSS :empty 隐藏）');
+    });
+  } finally {
+    if (beforeIcp === undefined) delete process.env.ICP_LICENSE; else process.env.ICP_LICENSE = beforeIcp;
+    if (beforeMps === undefined) delete process.env.MPS_BEIAN; else process.env.MPS_BEIAN = beforeMps;
+  }
+});
+
+test('公安备案号：配了就出现在五个页面，且和 ICP 备案号并存', async () => {
+  const beforeIcp = process.env.ICP_LICENSE;
+  const beforeMps = process.env.MPS_BEIAN;
+  process.env.ICP_LICENSE = '琼ICP备2026017814号';
+  process.env.MPS_BEIAN = '琼公网安备 46010000000000号';
+  try {
+    await withServer(async (base) => {
+      for (const page of ['/', '/resume.html', '/deck.html', '/pdf.html', '/help.html']) {
+        const html = await (await fetch(`${base}${page}`)).text();
+        assert.ok(html.includes('琼公网安备'), `${page} 缺公安备案号`);
+        assert.ok(html.includes('琼ICP备2026017814号'), `${page} ICP 备案号不该被顶掉`);
+        assert.match(html, /beian\.mps\.gov\.cn/, `${page} 公安备案要链到平台`);
+      }
+      // 号码里的数字要出现在查询参数里
+      const home = await (await fetch(`${base}/`)).text();
+      assert.match(home, /code=46010000000000/);
+    });
+  } finally {
+    if (beforeIcp === undefined) delete process.env.ICP_LICENSE; else process.env.ICP_LICENSE = beforeIcp;
+    if (beforeMps === undefined) delete process.env.MPS_BEIAN; else process.env.MPS_BEIAN = beforeMps;
+  }
+});
+
+test('公安备案号：特殊字符要转义', async () => {
+  const beforeMps = process.env.MPS_BEIAN;
+  process.env.MPS_BEIAN = '<img src=x onerror=alert(1)>';
+  try {
+    await withServer(async (base) => {
+      const html = await (await fetch(`${base}/`)).text();
+      assert.equal(html.includes('<img src=x onerror'), false, '不能原样注入');
+      assert.ok(html.includes('&lt;img'), '应该被转义');
+    });
+  } finally {
+    if (beforeMps === undefined) delete process.env.MPS_BEIAN; else process.env.MPS_BEIAN = beforeMps;
+  }
+});

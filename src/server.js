@@ -95,6 +95,32 @@ function injectIcp(html) {
   return html.replace(tpl, icpSnippet() ? `<div class="icp-slot">${icpSnippet()}</div>` : tpl);
 }
 
+const escapeHtml = (t) =>
+  String(t ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+
+/**
+ * 公安联网备案号（和 ICP 备案是两件事，通过后也要在底部展示）。
+ *
+ * 值形如「琼公网安备 4601XXXXXXXX号」。链接指向全国互联网安全管理服务平台。
+ * 平台改过域名和查询参数，如果当地要求固定链接，改这里的 href 即可。
+ */
+function mpsSnippet() {
+  const BEIAN = (process.env.MPS_BEIAN ?? '').trim();
+  if (!BEIAN) return '';
+  // 从号码里抠出纯数字当查询参数；抠不出就不带参数，只链到平台首页
+  const code = (BEIAN.match(/(\d{6,})/) ?? [])[1] ?? '';
+  const href = code
+    ? `https://beian.mps.gov.cn/#/query/webSearch?code=${encodeURIComponent(code)}`
+    : 'https://beian.mps.gov.cn/';
+  return `<a href="${href}" target="_blank" rel="noopener noreferrer">${escapeHtml(BEIAN)}</a>`;
+}
+
+function injectMps(html) {
+  const tpl = '<div class="mps-slot" data-mps></div>';
+  if (!html.includes(tpl)) return html;
+  return html.replace(tpl, mpsSnippet() ? `<div class="mps-slot">${mpsSnippet()}</div>` : tpl);
+}
+
 function json(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -149,7 +175,7 @@ async function serveStatic(res, urlPath) {
     let data = await readFile(filePath);
     // 备案号只在 HTML 上注入
     if (extname(filePath).toLowerCase() === '.html') {
-      data = Buffer.from(injectIcp(data.toString('utf8')), 'utf8');
+      data = Buffer.from(injectMps(injectIcp(data.toString('utf8'))), 'utf8');
     }
     res.writeHead(200, {
       ...SECURITY_HEADERS,
@@ -197,7 +223,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.23.4',
+          version: '1.24.0',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),

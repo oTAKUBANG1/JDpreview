@@ -896,3 +896,9 @@ footer {
 .icp-slot:empty { display: none; }
 .icp-slot a { color: var(--muted); text-decoration: none; }
 .icp-slot a:hover { color: var(--text); text-decoration: underline; }
+
+/* 公安联网备案号：和 ICP 备案号同款样式，排在它下面 */
+.mps-slot { flex: 0 0 100%; text-align: center; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.mps-slot:empty { display: none; }
+.mps-slot a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+.mps-slot a:hover { color: var(--text); text-decoration: underline; }
