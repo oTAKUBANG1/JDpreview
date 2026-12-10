@@ -2,12 +2,12 @@
 
 ## 项目：简历 × JD 对齐 Agent（D:\JDpreview）
 
-**当前状态（2026-12-06）**：v1.23.0，278 用例全绿，本地=远端。这一轮主线：① **可选模型接入**（OpenAI 兼容，先接 JD 解析；模型只是建议者，产出过三道校验才进结果：quote 必须在原文、能力项必须在词库、硬门槛必须命中规则词表）；② **按公网标准安全加固**（安全响应头、DELETE 防 CSRF、Caddy 占位符校验）；③ **WPS 真机验证通过**（6 PPTX + 7 DOCX + 带图 + PDF）；④ **UI 减负**（删「编造风险测试」、辅助按钮收进「更多」）；⑤ **多用户隔离第 1 步**（三表加 owner_id、指纹改 UNIQUE(owner_id, fingerprint)、store 层 ownerId 必填、12 条真隔离测试）。**第 2 步（从 X-Remote-User 取 ownerId）已明确推迟**：没部署就无法验证，单人部署时也不生效，接入口留在 `currentOwner()` 一个函数里。
+**当前状态（2026-12-10）**：v1.23.1，281 用例全绿，本地=远端。备案号已可配（`ICP_LICENSE` 环境变量，服务端注入到五个页面底部居中）。这一轮主线：① **可选模型接入**（OpenAI 兼容，先接 JD 解析；模型只是建议者，产出过三道校验才进结果：quote 必须在原文、能力项必须在词库、硬门槛必须命中规则词表）；② **按公网标准安全加固**（安全响应头、DELETE 防 CSRF、Caddy 占位符校验）；③ **WPS 真机验证通过**（6 PPTX + 7 DOCX + 带图 + PDF）；④ **UI 减负**（删「编造风险测试」、辅助按钮收进「更多」）；⑤ **多用户隔离第 1 步**（三表加 owner_id、指纹改 UNIQUE(owner_id, fingerprint)、store 层 ownerId 必填、12 条真隔离测试）。**第 2 步（从 X-Remote-User 取 ownerId）已明确推迟**：没部署就无法验证，单人部署时也不生效，接入口留在 `currentOwner()` 一个函数里。
 
 - 启动：`node src/server.js` → http://127.0.0.1:3080
   - `/` 项目总览 · `/resume.html` 简历优化 · `/deck.html` PPT 制作 · `/pdf.html` PDF 材料 · `/help.html` 使用说明
   - 演示：`/resume.html?demo=1`（自动填示例跑一遍）
-- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 278 条
+- 测试：`node test/all.js`（不要用 `node --test test/`，见坑 2）；当前 281 条
 - 人工验收辅助：`python scripts/verify-pptx.py <文件>`（第三方库复读，不等于真机打开）
 - 规格源文件：`C:\Users\PureA1m1ng\Desktop\AI\简历JD对齐Agent-全套Prompt.md`
 - UI 设计源：`D:\project-demo\jdpreview-design\WORKBENCH-UI原型.html`（评审产出，只作参考，不入库到 JDpreview）

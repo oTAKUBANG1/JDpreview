@@ -818,6 +818,8 @@ tbody tr:hover { background: #fafbfe; }
 footer {
   display: flex;
   justify-content: space-between;
+  /* 备案号要独占一行，没有 wrap 的话「flex: 0 0 100%」会把左右两段文字挤成竖排 */
+  flex-wrap: wrap;
   gap: 12px;
   padding: 16px 0 4px;
   color: var(--dim);
@@ -887,3 +889,10 @@ footer {
   .deck-slide { width: 100%; }
   footer { flex-direction: column; gap: 4px; }
 }
+
+/* 备案号：占满一行居中，放在 footer 最底部。
+   没配 ICP_LICENSE 时服务端不会填内容，:empty 直接隐藏，不会留一条空白。 */
+.icp-slot { flex: 0 0 100%; text-align: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.icp-slot:empty { display: none; }
+.icp-slot a { color: var(--muted); text-decoration: none; }
+.icp-slot a:hover { color: var(--text); text-decoration: underline; }

@@ -409,3 +409,56 @@ test('导出附件也带统一安全头（同一响应对象不能两套标准�
     assert.ok(res.headers.get('content-security-policy'), '附件也要带 CSP');
   });
 });
+
+// —— v1.23.1：备案号注入 ——
+test('备案号：没配 ICP_LICENSE 时不显示（不留空行、不出现假备案号）', async () => {
+  const before = process.env.ICP_LICENSE;
+  delete process.env.ICP_LICENSE;
+  try {
+    await withServer(async (base) => {
+      const html = await (await fetch(`${base}/`)).text();
+      assert.equal(html.includes('beian.miit.gov.cn'), false, '没配就不该出现备案链接');
+      assert.ok(html.includes('data-icp'), '占位还在（CSS :empty 会隐藏）');
+    });
+  } finally {
+    if (before === undefined) delete process.env.ICP_LICENSE;
+    else process.env.ICP_LICENSE = before;
+  }
+});
+
+test('备案号：配了就注入到首页底部，链接到 beian.miit.gov.cn', async () => {
+  const before = process.env.ICP_LICENSE;
+  process.env.ICP_LICENSE = '蜀ICP备2024000000号-1';
+  try {
+    await withServer(async (base) => {
+      const html = await (await fetch(`${base}/`)).text();
+      assert.ok(html.includes('蜀ICP备2024000000号-1'), '备案号要出现');
+      assert.match(html, /<a href="http:\/\/beian\.miit\.gov\.cn\/"[^>]*>/, '必须是链接');
+      assert.match(html, /target="_blank"/);
+      assert.match(html, /rel="noopener noreferrer"/, '外链要带 rel');
+      // 五个页面都要有
+      for (const page of ['/resume.html', '/deck.html', '/pdf.html', '/help.html']) {
+        const h = await (await fetch(`${base}${page}`)).text();
+        assert.ok(h.includes('蜀ICP备2024000000号-1'), `${page} 也该有备案号`);
+      }
+    });
+  } finally {
+    if (before === undefined) delete process.env.ICP_LICENSE;
+    else process.env.ICP_LICENSE = before;
+  }
+});
+
+test('备案号：HTML 特殊字符要转义（配置值也是外部输入）', async () => {
+  const before = process.env.ICP_LICENSE;
+  process.env.ICP_LICENSE = 'X<script>alert(1)</script>';
+  try {
+    await withServer(async (base) => {
+      const html = await (await fetch(`${base}/`)).text();
+      assert.equal(html.includes('<script>alert(1)</script>'), false, '不能原样注入脚本');
+      assert.ok(html.includes('&lt;script&gt;'), '应该被转义');
+    });
+  } finally {
+    if (before === undefined) delete process.env.ICP_LICENSE;
+    else process.env.ICP_LICENSE = before;
+  }
+});

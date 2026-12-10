@@ -364,17 +364,50 @@ curl -s -m 3 http://你的服务器IP:3080/api/health
 
 ---
 
-## 七、备案号（备案下来后做）
+## 七、备案号（已实现，配环境变量即可）
 
-页面底部要挂 ICP 备案号。现在代码里没有这个位置，**需要改一下**（很简单）：
+工信部要求：**网站首页底部中间位置**放置备案号，并链接到 `http://beian.miit.gov.cn/`。
 
-在 `public/index.html`（以及其他页面）的 `<footer>` 里加一行，把备案号换成你的：
+代码已经做好了，**不用改 HTML**，配一个环境变量就行。
 
-```html
-<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">蜀ICP备2024XXXXXX号</a>
+### 7.1 改 systemd 配置
+
+编辑 `/etc/systemd/system/jdpreview.service`，在 `[Service]` 段加上：
+
+```ini
+Environment=ICP_LICENSE=蜀ICP备2024000000号-1
 ```
 
-> 也可以我加一个环境变量 `ICP_LICENSE`，五个页面统一注入，不用手改。你要的话说一声。
+（把 `蜀ICP备2024000000号-1` 换成你备案通知里的号）
+
+然后：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart jdpreview
+```
+
+### 7.2 验证
+
+```bash
+curl -s https://你的域名/ | grep -o 'beian.miit.gov.cn'
+# 应该输出 beian.miit.gov.cn
+
+curl -s https://你的域名/ | grep -o '蜀ICP备[0-9]*号-[0-9]*'
+# 应该输出你的备案号
+```
+
+浏览器打开首页，**滚到最底部**：备案号应该居中显示，点击跳到工信部网站。
+
+### 7.3 三个页面的行为
+
+- 五个页面（总览 / 简历 / PPT / PDF / 说明）都会显示，但**只有首页是硬要求**
+- 没配 `ICP_LICENSE` 时**完全不显示**（不会留空行，也不会出现假备案号）—— 本地开发就保持不配
+- 备案号做了 HTML 转义，配置值里带 `<` `>` 不会破坏页面
+
+### 7.4 如果备案号要改
+
+只改 systemd 的 `Environment=` 行 + `restart`，代码不用动。
 
 ---
 
@@ -419,7 +452,7 @@ curl -s -m 3 http://你的服务器IP:3080/api/health
 - [ ] **未认证访问返回 401**
 - [ ] 响应头齐全：`curl -sI https://域名/ | grep -i "x-frame\|content-security"`
 - [ ] `data/users.json` 在 `.gitignore` 覆盖范围内（该文件以后才会有，但别把它挪出 `data/`）
-- [ ] 页面底部有备案号（备案下来后）
+- [ ] 页面底部有备案号且链接正确：`curl -s https://域名/ | grep -o "beian.miit.gov.cn"`
 - [ ] `data/` 目录已备份（sqlite + media + llm.json）
 - [ ] 知道怎么看日志：`sudo journalctl -u jdpreview -f`
 

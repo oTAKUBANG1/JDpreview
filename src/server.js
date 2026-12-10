@@ -68,6 +68,33 @@ const SECURITY_HEADERS = {
     "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
 };
 
+/**
+ * 备案号（工信部要求：网站首页底部中间位置，链接到 beian.miit.gov.cn）。
+ *
+ * 走环境变量而不是写死在 HTML 里：
+ * - 本地开发/测试不配就不显示，不会在截图上出现假备案号
+ * - 换服务器/换备案号只改一行配置
+ * - 服务端注入而不是前端 JS 插入 —— 备案检查是看静态 HTML，别指望脚本跑通
+ */
+// 每次都读 process.env 而不是模块加载时定死：测试要在同一个进程里验「配了」和「没配」两种状态。
+function icpLicense() {
+  return (process.env.ICP_LICENSE ?? '').trim();
+}
+
+function icpSnippet() {
+  const ICP_LICENSE = icpLicense();
+  if (!ICP_LICENSE) return '';
+  const text = ICP_LICENSE.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+  return `<a href="http://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">${text}</a>`;
+}
+
+/** 把页面里的占位替换成真备案号；没配就留空（CSS 的 :empty 会隐藏） */
+function injectIcp(html) {
+  const tpl = '<div class="icp-slot" data-icp></div>';
+  if (!html.includes(tpl)) return html;
+  return html.replace(tpl, icpSnippet() ? `<div class="icp-slot">${icpSnippet()}</div>` : tpl);
+}
+
 function json(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -119,10 +146,15 @@ async function serveStatic(res, urlPath) {
     return;
   }
   try {
-    const data = await readFile(filePath);
+    let data = await readFile(filePath);
+    // 备案号只在 HTML 上注入
+    if (extname(filePath).toLowerCase() === '.html') {
+      data = Buffer.from(injectIcp(data.toString('utf8')), 'utf8');
+    }
     res.writeHead(200, {
       ...SECURITY_HEADERS,
       'content-type': MIME[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+      'content-length': data.length,
       'cache-control': 'no-cache',
     });
     res.end(data);
@@ -165,7 +197,7 @@ export function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return json(res, 200, {
           ok: true,
-          version: '1.23.0',
+          version: '1.23.1',
           // 运行位置：前端据此决定要不要说「数据不出机器」
           bind: bindHost,
           local_only: isLoopbackHost(bindHost),
